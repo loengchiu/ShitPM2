@@ -19,7 +19,7 @@ description: "PRD Review：独立审查 PRD 的读者任务、单一归属、Des
 
 1. 读取 `.workflow/provenance/prd.json` 中目标模块的 Design 输入、`output/prd/prd.md`、Design 修改状态和已有 Review。修改状态只作上下文，不构成门禁。
 2. 运行 `python $BUNDLE/scripts/python/prd-style-lint.py output/prd/prd.md`，记录退出码和诊断。脚本失败不等于文字不可审。
-3. 运行 `python $BUNDLE/scripts/python/prd-consistency-check.py --project-root . --module <被审模块>`，处理 `deterministic_conflict`、`possible_omission` 和 `needs_semantic_judgment`。无法判断时写“未评估”，不写零冲突。
+3. 运行 `python $BUNDLE/scripts/python/prd-consistency-check.py --project-root . --module <被审模块>`，处理 `deterministic_conflict`、`possible_omission` 和 `needs_semantic_judgment`。无法判断时写“未评估”，不写零冲突。脚本仅校验结构化表格和枚举的确定性一致性；散文中的状态描述、状态机业务闭环以及操作与动作承接完整性，均属本 Review 的读者任务试读与语义审查责任。
 4. 读取 `contracts/prd-review-checklist.md`、`references/prd-writing-rules.md`、`contracts/prd-writing.profile.json`；命中数据结果时读取 `references/data-definition-rules.md`。需要核对预期时读取 `output/verification/`，但 PRD 验收场景本身必须自包含。
 5. 先按模块概览、对象单元、页面功能做读者任务试读。每个对象给后端和测试各 2 至 3 个任务，每个页面给前端 2 至 3 个任务，存在跨对象异常时补恢复任务。任务试读只读当前 PRD 模块，不查 Design、Prototype 或旧 PRD。
 6. 记录题目的访问标题顺序、标题切换、答错、追问、被迫猜测和答案是否唯一。必须追问或存在两种合理解释时记 P1；只增加重复阅读时记 P2。

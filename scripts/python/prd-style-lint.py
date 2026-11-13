@@ -844,7 +844,7 @@ def check_sentence_length(lines: list) -> list:
                     severity="warning",
                     line=para_start,
                     message=f"{kind}过长（{len(original.strip())} 字，超过阈值 {limit} 字）：{original.strip()[:40]}",
-                    suggestion="按“角色或条件 → 动作 → 结果”拆成多个短句，单句只承载一个主要动作和一个条件分支",
+                    suggestion="句长上限不是拆句目标：先删除重复主语、压缩修饰并保留逗号连接相关分句；仍超限或含多个独立条件时再拆句，禁止把逗号机械替换为句号",
                 ))
         cur_para = []
         para_start = 0
