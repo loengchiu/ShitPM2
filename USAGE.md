@@ -237,6 +237,8 @@ PRD、Prototype 通过 `.workflow/provenance/` 记录各业务模块实际读取
 
 - 覆盖本轮指定的模块、页面、核心任务路径和关键状态；
 - 业务流程、角色权限、核心状态和产品边界与 Design 一致；
+- 原型标题（`index.html` 的 `<title>` 与 `App.jsx` 的 Brand 品牌名）统一设为真实项目名称，不使用「原型系统」「项目名称」等默认占位；
+- 原型界面文案必须面向真实业务用户，严禁出现面向研发的规则说明、计算公式、触发时机、系统处理机制、实现口径或解释性括号；不可见规格若需标注，由 `spm-prototype-mark` 承载；
 - 使用标准 Vite + React 18 + Ant Design 6 源码工程；`src/` 是唯一编辑源，`dist/` 只由 `npm run build` 生成，不直接修改 dist；
 - 正式交付前运行 `npm ci` + `npm run build`，分别用开发预览与构建预览检查渲染、交互可达性、关键状态和资源加载；
 - 用户通过双击 `原型工具.bat` 完成本地预览、构建、重建；已配置 Cloudflare 时经确认后上传，不需要输入命令；
@@ -268,7 +270,7 @@ Prototype Mark 收集的高影响反馈按 `$BUNDLE/templates/prototype-feedback
 - 高影响变化先回写 Design（按事务），再连续同步所有实际存在且受影响的 PRD / Prototype 模块，无确认停顿；规则语义变化同时同步 `output/verification/` 中受影响的验证包，受影响条目标记 `stale` 并说明是规则变了还是预期来源变了；
 - 仅表现层变化可以只修改 Prototype；
 - 支持 PRD-only、Prototype-only 和双下游项目；只同步实际存在的下游，不自动创建；
-- PRD 存在时运行 `prd-consistency-check.py --module <模块名>`；Prototype-only 项目无 PRD 时使用 `--allow-no-prd` 跳过，不阻塞 Fix；
+- PRD 存在时运行 `prd-consistency-check.py --project-root . --module <模块名>`；Prototype-only 项目无 PRD 时使用 `--allow-no-prd` 跳过，不阻塞 Fix；
 - 针对性检查通过后更新下游依据，消除受影响状态；检查失败时保留 affected 或 incomplete，不得伪装通过。
 
 ### 6.3 Prototype Mark
@@ -303,11 +305,11 @@ Prototype Mark 收集的高影响反馈按 `$BUNDLE/templates/prototype-feedback
 | `design-set.py recover` | 从单文件或多文件中断状态恢复 |
 | `design-set.py record-inputs` | 写入 PRD / Prototype 模块依据 |
 | `design-set.py check-inputs` | 检查下游模块是否 current / affected / incomplete；下游产物存在但无依据记录时报告 incomplete（provenance_missing），不静默当作无影响 |
-| `prd-consistency-check.py` | PRD 与 Design 确定性对比，输出 `hallucinated` / `missing` / `attribute_mismatch`；`--allow-no-prd` 支持 Prototype-only 项目；`--module` 按模块运行 |
+| `prd-consistency-check.py` | PRD 与 Design 确定性对比，输出 `deterministic_conflict` / `possible_omission` / `needs_semantic_judgment` 三分类；主路径只消费 verified `design-index`，零静默回退；`--legacy` 仅在显式传参时调用旧版兼容诊断；`--allow-no-prd` 支持 Prototype-only 项目；`--module` 按模块运行 |
 | `prd-style-lint.py` | PRD 风格检查（坏味道、流水账、模糊表述、句长超限等） |
 | `prototype-source-check.py` | Prototype 源码工程确定性检查（src/dist/package/BAT/README 契约，通过返回 0，失败返回 1，不自动修复） |
 | `prototype-consistency-check.py` | Prototype 与 Design 全量确定性对比；模块级结论由 Prototype Review 结合 Design 分模块判断 |
-| `stage-prep.py` | 旧版兼容：仅旧项目兼容诊断，ShitPM 主流程不依赖 |
+| `stage-prep.py` | 旧版兼容：仅用于 `--legacy` 显式传参时的旧版兼容诊断薄适配器，ShitPM 主流程零依赖零静默调用 |
 | `shitpm-host.py install/verify/remove` | 安装、验证、卸载宿主映射 |
 
 典型用法：

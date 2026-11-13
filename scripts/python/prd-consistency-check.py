@@ -42,6 +42,23 @@ from shared_md import (
 from shared_md import load_sibling, load_design_manifest
 
 # PRD 章节别名（用于章节定位，但 ShitPM 主要采用全文扫描策略，章节定位仅作辅助）
+COMMON_FIELD_SUFFIXES = (
+    "时间", "名称", "状态", "金额", "编号", "类型", "结果", "说明",
+    "日期", "数量", "原因", "备注", "描述", "信息", "标识", "代码", "日",
+)
+
+
+def _strip_field_suffix(name: str) -> str:
+    norm_val = _normalize_indexed_value(name)
+    changed = True
+    while changed:
+        changed = False
+        for suffix in COMMON_FIELD_SUFFIXES:
+            if norm_val.endswith(suffix) and len(norm_val) > len(suffix):
+                norm_val = norm_val[:-len(suffix)]
+                changed = True
+    return norm_val
+
 NON_CONCRETE_STATE_NAMES = frozenset({"—", "-", "N/A", "任意状态", "状态", "无", "无状态机"})
 # 页面展示/请求过程状态：不属于业务状态机，不得判为业务状态幻觉。
 # 只有在 Design 明确把同类词定义为业务状态时，才需要人工核对表达口径。
@@ -528,7 +545,7 @@ def _object_context_for_line(headings: list, line: int, fallback: str = "") -> s
     return _clean_object_name(fallback)
 
 
-def extract_prd_fields(headings: list, tables: list, content: str) -> list:
+def extract_prd_fields(headings: list, tables: list, content: str, known_fields: set | None = None) -> list:
     """从 PRD 提取字段及可确定比较的属性。
 
     支持 7 列交付格式、Design 9 列镜像格式和历史 4/5 列格式。历史格式中的
@@ -589,7 +606,18 @@ def extract_prd_fields(headings: list, tables: list, content: str) -> list:
                 raw_name = _cell(row, name_idx)
                 if not raw_name or raw_name in ("---", "字段"):
                     continue
-                name_tokens = _split_field_tokens(raw_name)
+                # 若原始字段名本身存在于 Design 登记全集（如“上/下行”），禁止按 / 切碎
+                norm_raw = _normalize_indexed_value(raw_name)
+                is_known_whole = False
+                if known_fields:
+                    if raw_name in known_fields or raw_name.replace("/", "") in known_fields:
+                        is_known_whole = True
+                    elif norm_raw in known_fields or norm_raw.replace("/", "") in known_fields:
+                        is_known_whole = True
+                if is_known_whole:
+                    name_tokens = [raw_name]
+                else:
+                    name_tokens = _split_field_tokens(raw_name)
                 if not name_tokens:
                     continue
                 merged = len(name_tokens) > 1
@@ -896,21 +924,8 @@ def extract_prd_states(content: str, headings: list, tables: list) -> list:
 
         # 格式 2: 同章节内的箭头/列表状态表达（如“审计问题：待定性 → 已上报告”）。
         # 无论是否存在状态表都扫描，避免遗漏仅以箭头表达的状态；动作残留片段会被过滤。
-        for line in ranges_lines:
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#") or stripped.startswith("<!--") or stripped.startswith("-->"):
-                continue
-            if stripped.startswith("|"):
-                continue
-            if "→" not in stripped and "->" not in stripped:
-                continue
-            if any(ui_word in stripped for ui_word in ("点击", "跳转", "打开", "弹出", "返回", "进入页面")):
-                continue
-            arrow = "→" if "→" in stripped else "->"
-            for part in stripped.split(arrow):
-                part = re.sub(r'^[^：:]*[：:]', '', part).strip()
-                for token in _split_state_tokens(part):
-                    _add_state(token)
+        # 现行规范状态由状态迁移表结构化表达，不再做散文箭头猜测
+        pass
 
     # 策略 2: 候选章节未找到，降级为全文扫描
     if not states:
@@ -930,60 +945,12 @@ def extract_prd_states(content: str, headings: list, tables: list) -> list:
                         for token in _split_state_tokens(row[col_idx]):
                             _add_state(token)
 
-        if not states:
-            for line in content_clean.split("\n"):
-                stripped = line.strip()
-                if not stripped or stripped.startswith("#") or stripped.startswith("<!--") or stripped.startswith("-->"):
-                    continue
-                if stripped.startswith("|"):
-                    continue
-                if "→" in stripped or "->" in stripped:
-                    if any(ui_word in stripped for ui_word in ("点击", "跳转", "打开", "弹出", "返回", "进入页面")):
-                        continue
-                    arrow = "→" if "→" in stripped else "->"
-                    for part in stripped.split(arrow):
-                        part = re.sub(r'^[^：:]*[：:]', '', part).strip()
-                        for token in _split_state_tokens(part):
-                            _add_state(token)
-
     return states
 
 
 def extract_prd_prose_states(content: str, headings: list) -> list:
-    """从 PRD 正文自然语言里提取状态名（低置信，只用于抑制误报）。
-
-    PRD 写作规则禁止把状态表写进正文，要求状态用自然语言表达，因此合规 PRD 常见
-    「X状态分为A、B与C三种枚举值」「X状态枚举严格为A、B」「X状态（A、B）」三种句式。
-    这些状态名来自散文，无法与 Design 状态机做确定性比对，因此：
-
-    - 只用于避免把 PRD 已表达的状态误判为「可能遗漏」；
-    - 不用于判定「PRD 多出 Design 没有的状态」；未被 Design 状态机声明的散文状态只作为
-      语义候选列出，交人工核对，避免散文分词噪声变成确定性冲突。
-    """
-    clean = _strip_code_blocks(content)
-    lines = clean.split("\n")
-    tokens: list = []
-    seen: set[str] = set()
-
-    def _collect(raw: str) -> None:
-        for token in _split_nl_state_enum(raw):
-            if token not in seen:
-                seen.add(token)
-                tokens.append(token)
-
-    for line in lines:
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or stripped.startswith("|"):
-            continue
-        for match in _NL_STATE_ENUM_RE.finditer(stripped):
-            _collect(match.group(1))
-        # 下拉框、筛选项、按钮标签等界面构件里的括号不是业务状态，整行排除。
-        if any(word in stripped for word in _NL_STATE_PAREN_EXCLUDE):
-            continue
-        for match in _NL_STATE_PAREN_RE.finditer(stripped):
-            _collect(match.group(1))
-    return tokens
-
+    """现行规范统一使用状态迁移表表达状态，散文状态语义由 Review 试读负责，此处返回空列表。"""
+    return []
 
 def _split_nl_state_enum(raw: str) -> list:
     """拆分自然语言状态枚举片段（与 Design 侧共用同一套状态名拆分口径）。"""
@@ -1985,6 +1952,94 @@ def _design_field_objects(project_root: Path, design_fields: list) -> list:
     return result
 
 
+def _design_enum_state_values_from_index(index: dict) -> set:
+    """从已按模块过滤的 Design 索引字段属性提取状态类字段的枚举值。"""
+    values = set()
+    for f in index.get("fields", []):
+        if not isinstance(f, dict):
+            continue
+        name = f.get("name", "")
+        if "状态" not in name:
+            continue
+        attrs = f.get("attributes", {}) or {}
+        raw_candidates = [
+            attrs.get("value_default", ""),
+            attrs.get("value_constraint", ""),
+            attrs.get("type", "")
+        ]
+        for raw in raw_candidates:
+            if not raw:
+                continue
+            for val in _parse_enum_values(str(raw)):
+                if val and val not in NON_CONCRETE_STATE_NAMES:
+                    values.add(val)
+    return values
+
+
+def _extract_design_facts_from_index(index: dict) -> dict:
+    """从已按模块过滤的 verified Design Index 提取完整 DesignFacts 事实契约。"""
+    sm_states = [s for s in index.get("states", []) if s.get("source") == "state_machine"]
+    if not sm_states and index.get("state_machines"):
+        sm_states = [
+            {"name": s["name"], "id": s.get("name")}
+            for sm in index["state_machines"]
+            for s in sm.get("states", [])
+        ]
+    if not sm_states:
+        sm_states = [s for s in index.get("states", []) if isinstance(s, dict) and s.get("name")]
+    design_states = [{"title": s["name"], "id": s.get("id", s["name"])} for s in sm_states if isinstance(s, dict) and s.get("name")]
+
+    design_deliverable_states = []
+    seen_states = set()
+    for state in design_states:
+        if not isinstance(state, dict) or not state.get("title"):
+            continue
+        if state["title"] in NON_CONCRETE_STATE_NAMES:
+            continue
+        for token in _split_state_tokens(state["title"]):
+            if token and token not in seen_states:
+                seen_states.add(token)
+                design_deliverable_states.append(token)
+
+    return {
+        "is_indexed": True,
+        "source": "design-index",
+        "pages": index.get("pages", []),
+        "blocks": index.get("blocks", []),
+        "fields": index.get("fields", []),
+        "operations": index.get("operations", []),
+        "states": design_states,
+        "deliverable_states": design_deliverable_states,
+        "state_enum_values": _design_enum_state_values_from_index(index),
+        "permissions": _design_permissions_from_index(index),
+        "expected_page_names": [
+            item["name"] for item in _indexed_expected_entities(index)
+            if item.get("type") == "page"
+        ],
+        "raw_index": index,
+    }
+
+
+def load_indexed_design_facts(project_root: Path, module_name: str | None) -> tuple[dict | None, str | None, object, str | None, bool]:
+    """从 verified Design Index 加载当前模块的 Design 确定性事实集合。
+    
+    返回 (design_facts, module_scope_error, design_index_module, index_error)
+    """
+    design_index_module = load_sibling("design-index.py", "design_index")
+    index, index_error, from_file = design_index_module.load_verified_index(project_root)
+    if index_error:
+        return None, None, design_index_module, index_error, False
+    
+    module_scope_error = None
+    if module_name:
+        index, module_scope_error = _filter_design_index_for_module(project_root, index, module_name)
+        if module_scope_error:
+            return None, module_scope_error, design_index_module, None, from_file
+
+    design_facts = _extract_design_facts_from_index(index)
+    return design_facts, module_scope_error, design_index_module, None, from_file
+
+
 def _design_enum_state_values(project_root: Path) -> set:
     """从正式 Design 文件字段表提取状态类字段的枚举值（Design 数据字典口径）。"""
     try:
@@ -2241,10 +2296,11 @@ def _compare_indexed_structure(index: dict, content: str, index_module) -> dict:
     operations_expected = [item for item in expected if item["type"] == "operation"]
     expected_page_names = {_normalize_indexed_value(item["name"]) for item in pages_expected}
     expected_field_names = {_normalize_indexed_value(item["name"]) for item in fields_expected}
+    known_field_names = {item["name"] for item in fields_expected if item.get("name")} | expected_field_names
     headings = parse_headings(content)
     tables = parse_tables_with_context(content, headings)
     prd_pages = extract_prd_pages(content, headings)
-    prd_fields = extract_prd_fields(headings, tables, content)
+    prd_fields = extract_prd_fields(headings, tables, content, known_fields=known_field_names)
     prd_page_names = {_normalize_indexed_value(name) for name in prd_pages}
     prd_field_names = {_normalize_indexed_value(field["name"]) for field in prd_fields if field.get("name")}
     page_missing = [
@@ -2265,23 +2321,27 @@ def _compare_indexed_structure(index: dict, content: str, index_module) -> dict:
     # 对象级字段表（无页面/区块位置）不再因缺少页面位置被判幻觉。
     field_hallucinated = []
     field_name_variants = []
-    expected_names_list = sorted(expected_field_names)
-    expected_bigrams = {
-        name[j:j + 2]
-        for name in expected_names_list
-        for j in range(len(name) - 1)
-        if len(name) >= 2
+    # D-2=A: 剥离通用后缀后再判定词干，其余未知字段归 deterministic_conflict 退出码 1
+    expected_stems = {
+        _strip_field_suffix(en): en for en in expected_field_names
+        if len(_strip_field_suffix(en)) >= 2
     }
     for field in prd_fields:
         if not field.get("name"):
             continue
-        norm = _normalize_indexed_value(field["name"])
-        if norm in expected_field_names:
+        norm_val = _normalize_indexed_value(field["name"])
+        if norm_val in expected_field_names or norm_val.replace("/", "") in expected_field_names:
             continue
-        prd_bigrams = {norm[j:j + 2] for j in range(len(norm) - 1) if len(norm) >= 2}
-        if any(en in norm or norm in en for en in expected_field_names) or (
-            prd_bigrams & expected_bigrams
-        ):
+        prd_stem = _strip_field_suffix(norm_val)
+        is_variant = False
+        # 1. 词干精确匹配（如“分段起日”剥离后为“分段起”，与 Design“分段起”完全一致）
+        if prd_stem and prd_stem in expected_stems:
+            is_variant = True
+        # 2. PRD 字段为 Design 复合字段的子串/简写（如“逐笔复核结果” in “逐笔复核结果与驳回理由”）
+        elif any(norm_val in en or (len(prd_stem) >= 2 and prd_stem in en_stem) for en_stem, en in expected_stems.items()):
+            is_variant = True
+
+        if is_variant:
             field_name_variants.append({
                 "type": "field", "name": field["name"], "issue": "name_variant",
                 "note": "与 Design 索引字段名存在变体或包含关系，需语义判断是否为同一字段",
@@ -2448,37 +2508,16 @@ def _extract_legacy_design_states(project_root: Path, module_name: str | None = 
     return states, state_source
 
 
-def main():
-    parser = argparse.ArgumentParser(description="PRD 与 design 确定性结构对比（ShitPM: 直接读人读稿，多模板兼容）")
-    parser.add_argument("--project-root", type=Path, default=Path.cwd(), help="项目根目录")
-    parser.add_argument("--module", type=str, default=None, help="只按该业务模块的 Design 依据运行")
-    parser.add_argument(
-        "--allow-no-prd",
-        action="store_true",
-        default=False,
-        help="Prototype-only 项目无 PRD 时返回 skipped，退出码 0，不阻塞 Fix",
-    )
-    parser.add_argument(
-        "--legacy",
-        action="store_true",
-        default=False,
-        help="显式使用旧版提取路径（用于历史项目兼容与诊断）",
-    )
-    args = parser.parse_args()
+def _resolve_prd_input(project_root: Path, args) -> tuple[str, list, list, str | None, bool]:
+    """管线阶段 1：解析 PRD 输入文本与模块范围。"""
+    manifest_path = project_root / "output" / "design" / "设计集清单.json"
+    is_explicit_legacy = args.legacy or not manifest_path.exists()
 
-    project_root = args.project_root.resolve()
-
-    # ShitPM: 直接读 prd.md（兼容 stdin 模式以保留旧调用方式）
-    # ShitPM 修复：stdin 为空时回退读取默认 prd.md，而非直接报错（CI/重定向环境稳定性）
-    prd_path = project_root / "output" / "prd" / "prd.md"
-    content = None
     if not sys.stdin.isatty():
-        stdin_content = sys.stdin.read()
-        if stdin_content.strip():
-            content = stdin_content
-    if content is None:
+        content = sys.stdin.read()
+    else:
+        prd_path = project_root / "output" / "prd" / "prd.md"
         if not prd_path.exists():
-            # ShitPM 修复包 D：--allow-no-prd 时 Prototype-only 项目跳过检查，退出码 0，不阻塞 Fix
             if args.allow_no_prd:
                 print(json.dumps({
                     "skipped": True,
@@ -2492,62 +2531,43 @@ def main():
         with open(prd_path, encoding="utf-8") as f:
             content = f.read()
 
-    module_scope_error = None
     initial_headings = parse_headings(content)
     module_ranges = _find_prd_module_ranges(initial_headings)
+    module_scope_error = None
     if args.module:
         scoped_content, _matched_module, module_scope_error = _scope_prd_to_module(
             content, initial_headings, args.module
         )
         if module_scope_error is None:
             content = scoped_content
-    elif len(module_ranges) > 1:
+    elif not is_explicit_legacy and len(module_ranges) > 1:
         module_scope_error = "PRD 含多个模块，请使用 --module 指定目标模块"
 
-    manifest_path = project_root / "output" / "design" / "设计集清单.json"
-    is_explicit_legacy = args.legacy or not manifest_path.exists()
+    headings = parse_headings(content)
+    return content, headings, module_ranges, module_scope_error, is_explicit_legacy
 
-    design_index_from_file = False
+
+def _resolve_design_input(project_root: Path, args, is_explicit_legacy: bool, module_scope_error: str | None, content: str) -> dict:
+    """管线阶段 2：解析 Design 事实源与对象单元结构评估。"""
+    manifest_error = None
+    if not is_explicit_legacy:
+        manifest, files, manifest_error = load_design_manifest(project_root)
+
     design_index = None
-    design_index_error = None
-    design_index_module = None
+    design_index_from_file = False
+    design_facts = None
     design_data = None
     structure_source = "none"
 
-    if not is_explicit_legacy:
-        try:
-            design_index_module, design_index, design_index_error, design_index_from_file = _load_verified_design_index(project_root)
-        except Exception as exc:
-            design_index = None
-            design_index_error = str(exc)
-
-        if not design_index_error and args.module and design_index is not None:
-            unsupported = bool(
-                getattr(design_index_module, "_is_unsupported_format", None)
-                and design_index_module._is_unsupported_format(design_index)
-            )
-            if not unsupported:
-                design_index, design_index_error = _filter_design_index_for_module(
-                    project_root, design_index, args.module
-                )
-
-        if design_index_error:
-            # 索引指纹失效、类型错误或解析错误：显式报错拦截，主流程严禁静默回退 legacy
+    if not is_explicit_legacy and not manifest_error:
+        df, scope_err, design_index_module, index_err, design_index_from_file = load_indexed_design_facts(project_root, args.module)
+        if index_err and not is_explicit_legacy:
             print(json.dumps({
-                "ok": False,
-                "error": design_index_error,
-                "exit_reason": "fatal_input_error",
-                "source": {
-                    "design": "output/design/设计集清单.json (design set manifest)",
-                    "prd": "output/prd/prd.md (human-readable)",
-                    "design_index": ".workflow/runtime/context/design/index/design-index.json",
-                    "design_index_used": False,
-                    "structure_source": "none",
-                    "design_state_source": "none",
-                    "design_permission_source": "none",
-                },
+                "evaluation_status": "blocked",
+                "exit_reason": "deterministic_conflict",
+                "error": f"Design 索引失效或缺失: {index_err}",
                 "classification": {
-                    "deterministic_conflicts": [],
+                    "deterministic_conflicts": [f"Design 索引失效或缺失: {index_err}"],
                     "needs_semantic_judgment": [],
                     "possible_omissions": [],
                 },
@@ -2565,18 +2585,49 @@ def main():
             }, ensure_ascii=False, indent=2))
             sys.exit(1)
 
+        design_index = df["raw_index"] if df else None
         if design_index and getattr(design_index_module, "_is_unsupported_format", None) and design_index_module._is_unsupported_format(design_index):
-            # 旧格式 Design 集合（缺少固定页面/区块/字段/操作标题结构）：降级为 legacy 兼容
-            indexed_result = {"enabled": False, "expected_count": 0, "matched_count": 0,
-                              "missing": [], "hallucinated": [], "attribute_mismatch": []}
-            indexed_active = False
-            design_data, err = _load_design_entities_from_md(project_root, args.module)
-            if design_data is None:
-                print(json.dumps({"error": err or "无法加载 design 实体"}, ensure_ascii=False))
-                sys.exit(2)
-            structure_source = "legacy-stage-prep"
+            struct_eval = {
+                "status": "not_evaluated",
+                "message": "Design 为旧版未结构化格式，主路径只消费标准四级页面/五级区块/六级字段与操作。若需对旧版执行兼容诊断，请显式传入 --legacy 参数。",
+                "found": [],
+                "object_unit_slots": [],
+                "object_units": [],
+                "missing": [],
+            }
+            print(json.dumps({
+                "evaluation_status": "not_evaluated",
+                "exit_reason": "not_evaluated",
+                "structure_evaluation": struct_eval,
+                "message": struct_eval["message"],
+                "source": {
+                    "design": "output/design/设计集清单.json (design set manifest)",
+                    "prd": "output/prd/prd.md",
+                    "structure_source": "unsupported-format",
+                    "design_index_used": False,
+                    "design_state_source": "none",
+                    "design_permission_source": "none",
+                },
+                "classification": {
+                    "deterministic_conflicts": {"fields": [], "pages": [], "states": [], "count": 0},
+                    "possible_omissions": {"fields": [], "pages": [], "states": [], "count": 0},
+                    "needs_semantic_judgment": {"attribute_mismatches": [], "page_merges": [], "count": 0},
+                },
+                "summary": {
+                    "check_status": "not_evaluated",
+                    "total_missing": 0,
+                    "total_hallucinated": 0,
+                    "total_attribute_mismatch": 0,
+                    "total_deterministic_attribute_mismatch": 0,
+                    "total_internal_field_issues": 0,
+                    "total_permission_inversions": 0,
+                    "has_hallucination": False,
+                    "has_missing": False,
+                    "has_attribute_mismatch": False,
+                },
+            }, ensure_ascii=False, indent=2))
+            sys.exit(0)
         else:
-            # 当前格式主路径：完全通过 verified Design Index 比较结构，主路径不调用 stage-prep.py
             if module_scope_error:
                 indexed_result = {
                     "enabled": False, "expected_count": 0, "matched_count": 0,
@@ -2588,8 +2639,8 @@ def main():
                 indexed_result = _compare_indexed_structure(design_index, content, design_index_module)
                 indexed_active = indexed_result["enabled"]
                 structure_source = "design-index"
+                design_facts = df
     else:
-        # 显式 Legacy 模式或无清单旧项目
         indexed_result = {"enabled": False, "expected_count": 0, "matched_count": 0,
                           "missing": [], "hallucinated": [], "attribute_mismatch": []}
         indexed_active = False
@@ -2600,7 +2651,16 @@ def main():
         structure_source = "legacy-stage-prep"
 
     headings = parse_headings(content)
-    if module_scope_error:
+    if is_explicit_legacy:
+        structure_evaluation = {
+            "status": "evaluated",
+            "message": "legacy 模式：跳过对象单元结构检查，执行旧版兼容比对。",
+            "found": [],
+            "object_unit_slots": [],
+            "object_units": [],
+            "missing": [],
+        }
+    elif module_scope_error:
         structure_evaluation = {
             "status": "not_evaluated",
             "message": "未检查：无法唯一定位目标 PRD 模块，未执行确定性比对，不得视为通过。",
@@ -2612,6 +2672,7 @@ def main():
         }
     else:
         structure_evaluation = evaluate_prd_object_structure(headings)
+
     if structure_evaluation["status"] != "evaluated":
         source = {
             "design": "output/design/设计集清单.json (design set manifest)" if not is_explicit_legacy else "legacy design files",
@@ -2628,27 +2689,37 @@ def main():
         ))
         sys.exit(0)
 
-    # 状态事实：T-2.5 非退化对照已通过，当前格式状态事实统一源自 verified Design Index
-    if indexed_active:
-        # 优先只读取由独立标题和六列表格定义的生命周期状态机状态，排除页面主要状态等散文碎片
-        sm_states = [s for s in design_index.get("states", []) if s.get("source") == "state_machine"]
-        if not sm_states and design_index.get("state_machines"):
-            sm_states = [
-                {"name": s["name"], "id": s.get("name")}
-                for sm in design_index["state_machines"]
-                for s in sm.get("states", [])
-            ]
-        if not sm_states:
-            # 若无独立状态机，但存在页面主要状态（如极简单页设计夹具），作为后备读取
-            sm_states = [s for s in design_index.get("states", []) if isinstance(s, dict) and s.get("name")]
-        design_states = [{"title": s["name"], "id": s.get("id", s["name"])} for s in sm_states if isinstance(s, dict) and s.get("name")]
-        design_state_source = "design-index" if design_states else "design-index-empty"
-    else:
-        design_states, design_state_source = _extract_legacy_design_states(project_root, args.module)
+    return {
+        "indexed_active": indexed_active,
+        "structure_source": structure_source,
+        "design_facts": design_facts,
+        "design_data": design_data,
+        "indexed_result": indexed_result,
+        "structure_evaluation": structure_evaluation,
+        "design_index": design_index,
+        "design_index_from_file": design_index_from_file,
+        "headings": headings,
+    }
 
-    # 权限事实：新格式使用 verified design-index，旧格式回退 legacy
-    if indexed_active:
-        design_permissions = _design_permissions_from_index(design_index)
+
+def _perform_consistency_comparison(
+    project_root: Path,
+    content: str,
+    headings: list,
+    args,
+    design_ctx: dict,
+) -> dict:
+    """管线阶段 3：执行字段、页面、状态、权限四类确定性事实比对。"""
+    indexed_active = design_ctx["indexed_active"]
+    design_facts = design_ctx["design_facts"]
+    design_data = design_ctx["design_data"]
+    design_index = design_ctx["design_index"]
+    indexed_result = design_ctx["indexed_result"]
+
+    if indexed_active and design_facts:
+        design_states = design_facts["states"]
+        design_state_source = "design-index" if design_states else "design-index-empty"
+        design_permissions = design_facts["permissions"]
         design_permission_source = "design-index"
         design_fields = []
         design_pages = []
@@ -2657,7 +2728,10 @@ def main():
         field_title_to_id = {}
         page_title_to_id = {}
         design_field_objects = []
+        expected_page_names = design_facts["expected_page_names"]
+        design_deliverable_states = design_facts["deliverable_states"]
     else:
+        design_states, design_state_source = _extract_legacy_design_states(project_root, args.module)
         design_permissions = (design_data.get("permissions", []) if design_data else []) or []
         design_permission_source = "legacy" if design_permissions else "legacy-empty"
         design_fields = (design_data.get("fields", []) if design_data else []) or []
@@ -2667,57 +2741,31 @@ def main():
         field_title_to_id = {f["title"]: f.get("id", f["title"]) for f in design_fields if isinstance(f, dict) and "title" in f}
         page_title_to_id = {p["title"]: p.get("id", p["title"]) for p in design_pages if isinstance(p, dict) and "title" in p}
         design_field_objects = _design_field_objects(project_root, design_fields)
+        expected_page_names = [p["title"] for p in design_pages if isinstance(p, dict) and p.get("title")]
+        design_deliverable_states = []
+        seen_states = set()
+        for state in design_states:
+            if not isinstance(state, dict) or not state.get("title"):
+                continue
+            if state["title"] in NON_CONCRETE_STATE_NAMES:
+                continue
+            for token in _split_state_tokens(state["title"]):
+                if token and token not in seen_states:
+                    seen_states.add(token)
+                    design_deliverable_states.append(token)
 
-    headings = parse_headings(content)
+    page_landing = find_page_body_landing_issues(content, headings, expected_page_names)
+    state_title_to_id = {t: t for t in design_deliverable_states}
+
     tables = parse_tables_with_context(content, headings)
-
-    # 从 PRD 提取实体（多模板兼容）
     prd_fields = extract_prd_fields(headings, tables, content)
     prd_pages = extract_prd_pages(content, headings)
     prd_states = extract_prd_states(content, headings, tables)
-    # 正文自然语言枚举的状态（低置信）：只用于抑制误报，不用于判幻觉。
     prd_prose_states = extract_prd_prose_states(content, headings)
     prd_perm_pages = extract_prd_permission_pages(headings, tables, content)
-    # 「行=角色」矩阵的业务能力列：只作事实输出，不参与页面级确定性比对。
     prd_perm_caps = extract_prd_permission_capabilities(headings, tables)
 
-    # Design 页面正文落点候选：页面只在清单/总体说明出现、未在“页面功能”形成正文落点 → possible_omission；
-    # 页面在“页面功能”中明确合并/并入 → 交 Review 判断，不判确定性冲突。
     if indexed_active:
-        expected_page_names = [
-            item["name"] for item in _indexed_expected_entities(design_index)
-            if item["type"] == "page"
-        ]
-    else:
-        expected_page_names = [
-            p["title"] for p in design_pages if isinstance(p, dict) and p.get("title")
-        ]
-    page_landing = find_page_body_landing_issues(content, headings, expected_page_names)
-
-    # PRD 是研发交付物：Design 的页面字段和非页面内部字段都必须出现。
-    # 非页面字段无需虚构页面落点，但必须在字段表保留来源和内部用途。
-
-    # “任意状态”等是状态机通配/占位行，不是需要在 PRD 中单独交付的具体状态。
-    # Design“下一状态”列的组合值（如“停留中、数据异常、离场异常”）先拆分，
-    # 避免把组合单元格整体当作单一状态要求 PRD 逐字复刻。
-    design_deliverable_states = []
-    seen_states: set[str] = set()
-    for state in design_states:
-        if not isinstance(state, dict) or not state.get("title"):
-            continue
-        if state["title"] in NON_CONCRETE_STATE_NAMES:
-            continue
-        for token in _split_state_tokens(state["title"]):
-            if token and token not in seen_states:
-                seen_states.add(token)
-                design_deliverable_states.append(token)
-    state_title_to_id = {t: t for t in design_deliverable_states}
-
-    design_field_objects = _design_field_objects(project_root, design_fields)
-    if indexed_active:
-        # 新格式 Design 以索引为权威：页面/字段存在性、名称级幻觉和显式来源属性
-        # 都由 _compare_indexed_structure 负责；stage-prep 的旧格式提取对新结构不可靠，
-        # 因此不在此分支混用 legacy 字段/页面集合比较。
         field_result = {
             "missing": [], "hallucinated": [], "attribute_mismatch": [],
             "enum_mismatch": [], "deterministic_attribute_mismatch": [],
@@ -2750,105 +2798,155 @@ def main():
             prd_pages, page_title_to_id, fuzzy_page_match,
         )
 
-    state_result = compare_entities(
-        design_deliverable_states,
-        prd_states, state_title_to_id, fuzzy_state_match,
-    )
-    # 状态补充识别：
-    # - Design 状态以字段枚举形式交付（如“问题挂销号状态｜已挂号/已销号”）不算遗漏；
-    # - PRD 状态机/状态表中出现的状态若来自 Design 数据字典枚举（如“启用/停用”），
-    #   属表达口径差异，归入语义判断，不直接判定为确定性幻觉。
-    prd_enum_states = extract_prd_state_enum_values(tables)
-    design_enum_state_values = _design_enum_state_values(project_root)
-    state_result["missing"] = [s for s in state_result["missing"] if s not in prd_enum_states]
-    state_via_enum = []
-    state_via_process = []
-    kept_hallucinated = []
-    for s in state_result["hallucinated"]:
-        if s in design_enum_state_values:
-            state_via_enum.append({
-                "state": s,
-                "issue": "design_enum_state",
-                "note": "PRD 以状态机/状态表表达 Design 数据字典枚举，需人工确认表达口径",
-            })
-        elif s in PROCESS_OR_DISPLAY_STATE_MARKERS:
-            state_via_process.append({
-                "state": s,
-                "issue": "process_or_display_state",
-                "note": "页面展示/请求过程状态，不判为业务状态幻觉；只在 Design 定义为业务状态时再人工核对",
-            })
-        else:
-            kept_hallucinated.append(s)
-    state_result["hallucinated"] = kept_hallucinated
-    state_result["state_via_enum"] = state_via_enum
-    state_result["state_via_process"] = state_via_process
-
-    # PRD 用自然语言枚举状态时（合规写法），状态名来自散文，不能作为确定性证据：
-    # 只用于消除「Design 有、PRD 也写了却被判遗漏」的假红；不产生新的幻觉判定。
-    state_via_prose = []
-    prose_unmatched = []
-    if prd_prose_states:
-        suppressed = [s for s in state_result["missing"] if s in prd_prose_states]
-        state_result["missing"] = [s for s in state_result["missing"] if s not in prd_prose_states]
-        state_via_prose = [
-            {
-                "state": s,
-                "issue": "prd_prose_state",
-                "note": "PRD 以自然语言枚举表达该状态，无法与 Design 状态机做确定性比对，需人工核对",
-            }
-            for s in suppressed
-        ]
-        # PRD 表达了、Design 未以状态机声明的状态：可能是 Design 字段枚举的正常表达口径差异，
-        # 也可能是 Design 缺口；散文分词不足以判确定性冲突，交人工核对。
-        prose_unmatched = [
-            {
-                "state": s,
-                "issue": "prd_prose_state_not_in_design_machine",
-                "note": "PRD 正文表达了该状态，但 Design 未以状态机声明；需人工核对其是否已在 Design 字段枚举或页面状态中定义",
-            }
-            for s in prd_prose_states
-            if s not in design_deliverable_states
-        ]
-    state_result["state_via_prose"] = state_via_prose
-    state_result["prd_prose_state_unmatched"] = prose_unmatched
-
-    # 状态提取为空时，missing/hallucinated 集合无意义（既不能证明缺失，也不能证明新增）。
-    # 合规 PRD 用自然语言表达状态，解析器仍可能一无所获；此时不得把解析失败当成状态遗漏，
-    # 与权限提取为空同样处理：全部标记为未评估，交人工验收。
-    states_extracted = bool(prd_states or prd_prose_states)
     if not design_deliverable_states:
         state_result = {"missing": [], "hallucinated": [], "matched_count": 0, "not_evaluated": True}
         state_via_enum = []
         state_via_process = []
         state_via_prose = []
         prose_unmatched = []
-    elif not states_extracted:
-        state_result = {"missing": [], "hallucinated": [], "matched_count": 0, "not_evaluated": True}
+    else:
+        state_result = compare_entities(
+            design_deliverable_states,
+            prd_states, state_title_to_id, fuzzy_state_match,
+        )
+    if design_deliverable_states:
+        prd_enum_states = extract_prd_state_enum_values(tables)
+        if indexed_active and design_facts:
+            design_enum_state_values = design_facts["state_enum_values"]
+        else:
+            design_enum_state_values = _design_enum_state_values(project_root)
+
+        state_result["missing"] = [s for s in state_result["missing"] if s not in prd_enum_states]
         state_via_enum = []
         state_via_process = []
-        state_via_prose = []
-        prose_unmatched = []
+        kept_hallucinated = []
+        for s in state_result["hallucinated"]:
+            if s in design_enum_state_values:
+                state_via_enum.append({
+                    "state": s,
+                    "issue": "design_enum_state",
+                    "note": "PRD 以状态机/状态表表达 Design 数据字典枚举，需人工确认表达口径",
+                })
+            elif s in PROCESS_OR_DISPLAY_STATE_MARKERS:
+                state_via_process.append({
+                    "state": s,
+                    "issue": "process_or_display_state",
+                    "note": "页面展示/请求过程状态，不判为业务状态幻觉；只在 Design 定义为业务状态时再人工核对",
+                })
+            else:
+                kept_hallucinated.append(s)
+        state_result["hallucinated"] = kept_hallucinated
         state_result["state_via_enum"] = state_via_enum
         state_result["state_via_process"] = state_via_process
-        state_result["state_via_prose"] = state_via_prose
-        state_result["prd_prose_state_unmatched"] = prose_unmatched
-    perm_result = compare_permission_pages(design_permissions, prd_perm_pages)
+        state_result["state_via_prose"] = []
+        state_result["prd_prose_state_unmatched"] = []
+    else:
+        pass
 
-    # ShitPM 增强：权限角色对对比（覆盖角色级一致性，检测 PRD 中 design 没有的角色-页面组合）
+    perm_result = compare_permission_pages(design_permissions, prd_perm_pages)
     prd_perm_pairs = extract_prd_permission_role_pairs(headings, tables, content)
     perm_pair_result = compare_permission_role_pairs(design_permissions, prd_perm_pairs)
     permission_inversions = compare_permission_polarity(design_permissions, prd_perm_pairs)
 
-    # ShitPM 增强：角色集合对比（检测 PRD 中 design 没有的角色，如"超级管理员"幻觉角色）
     design_roles = sorted({p["role"] for p in design_permissions if isinstance(p, dict) and p.get("role")})
     prd_roles = extract_prd_roles(headings, tables, content)
     role_title_to_id = {r: r for r in design_roles}
     role_result = compare_entities(design_roles, prd_roles, role_title_to_id, None)
 
-    # 权限提取双侧判定：确定性比对只在「两侧都是页面语义」时成立。
-    # Design 侧 = 页面/操作 × 角色；PRD 侧只有「行=对象/页面」矩阵与之同构，
-    # 「行=角色」能力矩阵与自然语言段落不同构（列是业务能力，不是页面名），
-    # 此时输出两侧事实并标记未评估，不得产生确定性冲突。
+    prd_modules = extract_prd_modules(headings, content)
+    module_result = {"missing": [], "hallucinated": [], "matched_count": len(prd_modules), "semantic_only": True}
+    has_design_states = bool(design_deliverable_states)
+    has_prd_states = bool(prd_states)
+
+    if not has_design_states:
+        state_evaluation = {
+            "status": "not_evaluated",
+            "message": f"Design 侧未声明明确状态机（来源：{design_state_source}），无需状态机比对，状态一致性由 Review 语义核对。",
+            "note": "未评估不等于通过；若业务包含状态流转，请在 Design 中声明状态机或由 Review 确认。",
+        }
+    elif not has_prd_states:
+        state_evaluation = {
+            "status": "cannot_extract",
+            "message": "状态无法从当前正文提取，需人工验收",
+            "note": "解析结果为空不代表状态一致；不得将状态缺失视为通过。",
+        }
+    else:
+        state_evaluation = {"status": "extracted", "message": "状态已从 PRD 正文提取，仍需人工核对状态集合与流转是否与 Design 一致。"}
+
+    if not has_prd_states and has_design_states:
+        state_result["not_evaluated"] = True
+        state_result["matched_count"] = 0
+        state_result["missing"] = []
+        state_result["hallucinated"] = []
+
+    return {
+        "field_result": field_result,
+        "page_result": page_result,
+        "state_result": state_result,
+        "perm_result": perm_result,
+        "perm_page_result": perm_result,
+        "prd_perm_pairs": prd_perm_pairs,
+        "prd_roles": prd_roles,
+        "perm_pair_result": perm_pair_result,
+        "permission_inversions": permission_inversions,
+        "role_result": role_result,
+        "module_result": module_result,
+        "page_landing": page_landing,
+        "state_evaluation": state_evaluation,
+        "design_states": design_states,
+        "design_state_source": design_state_source,
+        "design_permissions": design_permissions,
+        "design_permission_source": design_permission_source,
+        "prd_fields": prd_fields,
+        "prd_pages": prd_pages,
+        "prd_states": prd_states,
+        "prd_prose_states": prd_prose_states,
+        "prd_perm_pages": prd_perm_pages,
+        "prd_perm_caps": prd_perm_caps,
+        "tables": tables,
+    }
+
+
+def _assemble_and_output_report(
+    project_root: Path,
+    args,
+    design_ctx: dict,
+    comp: dict,
+    is_explicit_legacy: bool,
+) -> int:
+    """管线阶段 4：组装分类结果、summary 并输出报告返回退出码。"""
+    indexed_active = design_ctx["indexed_active"]
+    structure_source = design_ctx["structure_source"]
+    design_index = design_ctx["design_index"]
+    indexed_result = design_ctx["indexed_result"]
+    structure_evaluation = design_ctx["structure_evaluation"]
+
+    field_result = comp["field_result"]
+    page_result = comp["page_result"]
+    state_result = comp["state_result"]
+    perm_page_result = comp["perm_page_result"]
+    perm_pair_result = comp["perm_pair_result"]
+    permission_inversions = comp["permission_inversions"]
+    role_result = comp["role_result"]
+    module_result = comp["module_result"]
+    page_landing = comp["page_landing"]
+    state_evaluation = comp["state_evaluation"]
+    design_state_source = comp["design_state_source"]
+    design_permission_source = comp["design_permission_source"]
+    design_permissions = comp["design_permissions"]
+    prd_fields = comp["prd_fields"]
+    prd_pages = comp["prd_pages"]
+    prd_states = comp["prd_states"]
+    prd_prose_states = comp["prd_prose_states"]
+    prd_perm_pages = comp["prd_perm_pages"]
+    prd_perm_pairs = comp["prd_perm_pairs"]
+    prd_perm_caps = comp["prd_perm_caps"]
+    prd_roles = comp["prd_roles"]
+    tables = comp["tables"]
+
+    headings = design_ctx["headings"]
+    design_roles = sorted({p["role"] for p in design_permissions if isinstance(p, dict) and p.get("role")})
+
     design_has_perms = bool(design_permissions and any(isinstance(p, dict) and (p.get("page") or p.get("role")) for p in design_permissions))
     prd_has_page_semantic = bool(
         prd_perm_pages
@@ -2856,52 +2954,55 @@ def main():
     )
     prd_has_perms = bool(prd_perm_pages or prd_perm_pairs or prd_roles)
     both_sides_extracted = design_has_perms and prd_has_page_semantic
-    if not both_sides_extracted:
+
+    if both_sides_extracted:
+        permission_evaluation = {
+            "status": "extracted",
+            "message": "PRD 采用页面/操作级权限表，与 Design 权限同构，已完成确定性比对。",
+        }
+        perm_result = perm_page_result
+    else:
         perm_result = {"missing": [], "hallucinated": [], "matched_count": 0, "not_evaluated": True}
         perm_pair_result = {"missing": [], "hallucinated": [], "matched_count": 0, "not_evaluated": True}
         role_result = {"missing": [], "hallucinated": [], "matched_count": 0, "not_evaluated": True}
         permission_inversions = []
+        if design_has_perms and not prd_has_perms:
+            permission_evaluation = {
+                "status": "cannot_extract",
+                "message": "权限事实无法提取或任意一侧未声明，需人工验收",
+                "note": "解析结果为空不代表权限一致；不得将权限缺失视为通过。",
+            }
+        else:
+            permission_evaluation = {
+                "status": "not_evaluated",
+                "message": "PRD 以「角色 × 业务能力」矩阵或自然语言表达权限，与 Design 的「页面/操作 × 角色」不是同一 ID 空间，不做页面级确定性比对；两侧事实见 permission_facts，由 AI 逐模块核对。",
+                "note": "未评估不等于通过：须用 permission_facts 的 Design 角色清单与 PRD 角色与能力矩阵逐模块比对。",
+            }
 
-    # 业务闭环名称不必与 Design 菜单模块逐字相同；模块边界和完整性由 AI/Review 语义判断。
-    # 仍保留模块字段，兼容旧调用方，但不以模块标题集合产生机器冲突。
-    prd_modules = extract_prd_modules(headings, content)
-    module_result = {"missing": [], "hallucinated": [], "matched_count": len(prd_modules), "semantic_only": True}
+    permission_facts = {
+        "design_source": design_permission_source,
+        "state_source": design_state_source,
+        "comparable": both_sides_extracted,
+        "design_page_role_pairs": len(design_permissions),
+        "design_roles": sorted(design_roles),
+        "design_suspicious_roles": [r for r in design_roles if _ROLE_SUSPICIOUS_PATTERN.search(r)],
+        "design_index_stats": _design_permission_source_stats(design_index) if indexed_active else None,
+        "prd_permission_pages": sorted(prd_perm_pages),
+        "prd_permission_capabilities": prd_perm_caps,
+        "prd_roles": sorted(prd_roles),
+        "note": "Permission facts from both sides, for AI/manual module-by-module verification; deterministic page-level comparison only runs when both sides are page-semantic.",
+    }
 
-    total_missing = (
-        len(field_result["missing"])
-        + len(page_result["missing"])
-        + len(indexed_result["missing"])
-        + len(state_result["missing"])
-        + len(perm_result["missing"])
-        + len(perm_pair_result["missing"])
-        + len(role_result["missing"])
-        + len(module_result["missing"])
-        + len(page_landing["body_omissions"])
-    )
-    total_hallucinated = (
-        len(field_result["hallucinated"])
-        + len(page_result["hallucinated"])
-        + len(indexed_result["hallucinated"])
-        + len(state_result["hallucinated"])
-        + len(perm_result["hallucinated"])
-        + len(perm_pair_result["hallucinated"])
-        + len(role_result["hallucinated"])
-        + len(module_result["hallucinated"])
-    )
-    # 索引属性比较是确定性的；旧模板属性比较可能留下需要语义判断的项目。
-    # 先拆分两类，再合计，避免在 indexed_active 分支重复累加同一批索引差异。
     needs_semantic_judgment_items = [
         item for item in field_result["attribute_mismatch"] if not item.get("deterministic")
     ]
-    # 合并字段拆分后无法匹配的碎片、状态以 Design 数据字典枚举形式表达的口径差异，
-    # 都是解析层面的表达差异，归入语义判断，不当作确定性冲突。
     needs_semantic_judgment_items.extend(field_result.get("merged_split_unmatched", []))
     needs_semantic_judgment_items.extend(state_result.get("state_via_enum", []))
     needs_semantic_judgment_items.extend(state_result.get("state_via_process", []))
     needs_semantic_judgment_items.extend(state_result.get("state_via_prose", []))
     needs_semantic_judgment_items.extend(state_result.get("prd_prose_state_unmatched", []))
     needs_semantic_judgment_items.extend(indexed_result.get("field_name_variants", []))
-    if indexed_result.get("operations"):
+    if indexed_result.get("operations") and indexed_result["operations"].get("expected_count", 0) > 0:
         needs_semantic_judgment_items.append({
             "issue": "operations_semantic",
             "note": indexed_result["operations"]["note"],
@@ -2913,7 +3014,6 @@ def main():
     total_internal_field_issues = len(field_result["internal_field_issues"])
     total_permission_inversions = len(permission_inversions)
 
-    # ShitPM 修复包 D：问题分类（确定性冲突 / 可能遗漏 / 需模型语义判断）
     deterministic_conflicts_count = (
         len(field_result["hallucinated"])
         + len(page_result["hallucinated"])
@@ -2927,6 +3027,7 @@ def main():
         + total_internal_field_issues
         + total_permission_inversions
     )
+
     possible_omissions_count = (
         len(field_result["missing"])
         + len(page_result["missing"])
@@ -2938,14 +3039,20 @@ def main():
         + len(module_result["missing"])
         + len(page_landing["body_omissions"])
     )
+
+    indexed_field_hallucinated = [item for item in indexed_result["hallucinated"] if isinstance(item, dict) and item.get("type") == "field"]
+    indexed_page_hallucinated = [item for item in indexed_result["hallucinated"] if isinstance(item, dict) and item.get("type") == "page"]
+    indexed_field_missing = [item for item in indexed_result["missing"] if isinstance(item, dict) and item.get("type") == "field"]
+    indexed_page_missing = [item for item in indexed_result["missing"] if isinstance(item, dict) and item.get("type") == "page"]
+
     classification = {
         "deterministic_conflicts": {
-            "fields": field_result["hallucinated"],
+            "fields": field_result["hallucinated"] + indexed_field_hallucinated,
             "field_enums": field_result["enum_mismatch"],
             "field_attributes": field_result["deterministic_attribute_mismatch"],
             "internal_fields": field_result["internal_field_issues"],
             "permission_inversions": permission_inversions,
-            "pages": page_result["hallucinated"],
+            "pages": page_result["hallucinated"] + indexed_page_hallucinated,
             "states": state_result["hallucinated"],
             "permission_pages": perm_result["hallucinated"],
             "permission_role_pairs": perm_pair_result["hallucinated"],
@@ -2955,8 +3062,8 @@ def main():
             "count": deterministic_conflicts_count,
         },
         "possible_omissions": {
-            "fields": field_result["missing"],
-            "pages": page_result["missing"],
+            "fields": field_result["missing"] + indexed_field_missing,
+            "pages": page_result["missing"] + indexed_page_missing,
             "states": state_result["missing"],
             "permission_pages": perm_result["missing"],
             "permission_role_pairs": perm_pair_result["missing"],
@@ -2974,69 +3081,35 @@ def main():
         },
     }
 
-    # 权限解析状态评估：区分「两侧同构可比」「PRD 侧表达不同构」「任一侧提取为空」。
-    # 注意：不得把「Design 侧为空」当作默认解释——须先看 design_permission_source，
-    # 由索引提供的 role 事实若存在就不能报「Design 权限为空」。
-    if both_sides_extracted:
-        permission_evaluation = {
-            "status": "extracted",
-            "message": "权限事实已从 Design 与 PRD 双侧提取并完成页面级确定性对比。",
-            "note": "仍需结合业务场景核对权限细节与状态条件。",
-        }
-    elif not design_has_perms:
-        permission_evaluation = {
-            "status": "cannot_extract",
-            "message": f"Design 侧未提取到权限事实（来源：{design_permission_source}），无法与 PRD 比较",
-            "note": "解析结果为空不代表权限一致；不得将权限缺失视为通过。",
-        }
-    elif not prd_has_perms:
-        permission_evaluation = {
-            "status": "cannot_extract",
-            "message": "权限无法从 PRD 正文提取，需人工验收",
-            "note": "解析结果为空不代表权限一致；不得将权限缺失视为通过。",
-        }
-    else:
-        permission_evaluation = {
-            "status": "not_evaluated",
-            "message": ("PRD 以「角色 × 业务能力」矩阵或自然语言表达权限，与 Design 的「页面/操作 × 角色」"
-                        "不是同一 ID 空间，不做页面级确定性比对；两侧事实见 permission_facts，由 AI 逐模块核对。"),
-            "note": "未评估不等于通过：须用 permission_facts 的 Design 角色清单与 PRD 角色与能力矩阵逐模块比对。",
-        }
+    total_missing = possible_omissions_count
+    total_hallucinated = deterministic_conflicts_count
+    has_hallucination = deterministic_conflicts_count > 0
+    has_missing = possible_omissions_count > 0
+    has_attribute_mismatch = total_attribute_mismatch > 0
 
-    # 状态解析状态评估：区分「Design 未声明状态机」「双侧提取比对」「PRD 未提取到状态」。
-    if not design_deliverable_states:
-        state_evaluation = {
-            "status": "not_evaluated",
-            "message": f"Design 侧未声明明确状态机（来源：{design_state_source}），无需状态机比对，状态一致性由 Review 语义核对。",
-            "note": "未评估不等于通过；若业务包含状态流转，请在 Design 中声明状态机或由 Review 确认。",
-        }
-    elif states_extracted:
-        state_evaluation = {
-            "status": "extracted",
-            "message": "状态已从 PRD 正文提取，仍需人工核对状态集合与流转是否与 Design 一致。",
-        }
-    else:
-        state_evaluation = {
-            "status": "cannot_extract",
-            "message": "状态无法从当前正文提取，需人工验收",
-            "note": "解析结果为空不代表状态一致；不得将状态缺失视为通过。",
-        }
-
-    # ShitPM 修复包 D：exit_reason 按严重程度优先级判定
-    # 优先级：deterministic_conflict > possible_omission > needs_semantic_judgment > ok
-    if (total_hallucinated > 0 or field_result["enum_mismatch"]
-            or total_deterministic_attribute_mismatch > 0
-            or total_internal_field_issues > 0
-            or total_permission_inversions > 0):
+    if has_hallucination:
         exit_reason = "deterministic_conflict"
-    elif total_missing > 0:
+    elif has_missing:
         exit_reason = "possible_omission"
-    elif total_attribute_mismatch > 0:
+    elif has_attribute_mismatch:
         exit_reason = "needs_semantic_judgment"
     else:
         exit_reason = "ok"
 
-    result = {
+    summary = {
+        "check_status": "evaluated",
+        "total_missing": total_missing,
+        "total_hallucinated": total_hallucinated,
+        "total_attribute_mismatch": total_attribute_mismatch,
+        "total_deterministic_attribute_mismatch": total_deterministic_attribute_mismatch,
+        "total_internal_field_issues": total_internal_field_issues,
+        "total_permission_inversions": total_permission_inversions,
+        "has_hallucination": has_hallucination,
+        "has_missing": has_missing,
+        "has_attribute_mismatch": has_attribute_mismatch,
+    }
+
+    report = {
         "evaluation_status": "evaluated",
         "structure_evaluation": structure_evaluation,
         "source": {
@@ -3054,8 +3127,8 @@ def main():
             "prd_prose_states_count": len(prd_prose_states),
             "prd_permission_pages_count": len(prd_perm_pages),
             "prd_permission_role_pairs_count": len(prd_perm_pairs),
-            "prd_roles_count": len(prd_roles),
-            "prd_modules_count": len(prd_modules),
+            "prd_roles_count": len(permission_facts["prd_roles"]),
+            "prd_modules_count": module_result["matched_count"],
         },
         "fields": field_result,
         "pages": page_result,
@@ -3065,56 +3138,39 @@ def main():
         "permission_role_pairs": perm_pair_result,
         "permission_inversions": permission_inversions,
         "permission_evaluation": permission_evaluation,
-        "permission_facts": {
-            "design_source": design_permission_source,
-            "state_source": design_state_source,
-            "comparable": bool(both_sides_extracted),
-            "design_page_role_pairs": len(design_permissions),
-            "design_roles": design_roles,
-            "design_suspicious_roles": [r for r in design_roles if _ROLE_SUSPICIOUS_PATTERN.search(r)],
-            "design_index_stats": _design_permission_source_stats(design_index) if indexed_active else None,
-            "prd_permission_pages": prd_perm_pages,
-            "prd_permission_capabilities": prd_perm_caps,
-            "prd_roles": prd_roles,
-            "note": ("Permission facts from both sides, for AI/manual module-by-module verification; "
-                     "deterministic page-level comparison only runs when both sides are page-semantic."),
-        },
+        "permission_facts": permission_facts,
         "roles": role_result,
         "modules": module_result,
         "design_index": {
             "used": indexed_active,
-            "from_file": design_index_from_file,
-            "path": ".workflow/runtime/context/design/index/design-index.json",
+            "from_file": design_ctx.get("design_index_from_file", False),
+            "path": ".workflow/runtime/context/design/index/design-index.json" if indexed_active else None,
             "structure": indexed_result,
-            "error": design_index_error if design_index is None else None,
+            "error": None,
         },
         "classification": classification,
-        "summary": {
-            "check_status": "evaluated",
-            "total_missing": total_missing,
-            "total_hallucinated": total_hallucinated,
-            "total_attribute_mismatch": total_attribute_mismatch,
-            "total_deterministic_attribute_mismatch": total_deterministic_attribute_mismatch,
-            "total_internal_field_issues": total_internal_field_issues,
-            "total_permission_inversions": total_permission_inversions,
-            "has_hallucination": total_hallucinated > 0,
-            "has_missing": total_missing > 0,
-            "has_attribute_mismatch": total_attribute_mismatch > 0,
-        },
+        "summary": summary,
         "exit_reason": exit_reason,
     }
 
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-
-    # 退出码只反映程序是否发现确定性冲突或发生致命运行错误。
-    # possible_omission 和 needs_semantic_judgment 已在分类输出中保留，
-    # 由 AI 对照 Design 判断，不能因为解析器不确定直接阻断。
-    # - 0: ok / possible_omission / needs_semantic_judgment
-    # - 1: deterministic_conflict
-    # - 2: 致命错误（已在前面 sys.exit(2) 处理）
+    print(json.dumps(report, ensure_ascii=False, indent=2))
     if exit_reason == "deterministic_conflict":
-        sys.exit(1)
+        return 1
+    return 0
 
+def main() -> int:
+    parser = argparse.ArgumentParser(description="PRD 与 design 确定性结构对比（ShitPM: 直接读人读稿，多模板兼容）")
+    parser.add_argument("--project-root", default=".", help="项目根目录")
+    parser.add_argument("--module", default=None, help="只按该业务模块的 Design 依据运行")
+    parser.add_argument("--allow-no-prd", action="store_true", help="Prototype-only 项目无 PRD 时返回 skipped，退出码 0，不阻塞 Fix")
+    parser.add_argument("--legacy", action="store_true", help="显式使用旧版提取路径（用于历史项目兼容与诊断）")
+    args = parser.parse_args()
 
-if __name__ == "__main__":
-    main()
+    project_root = Path(args.project_root).resolve()
+    content, headings, module_ranges, module_scope_error, is_explicit_legacy = _resolve_prd_input(project_root, args)
+    design_ctx = _resolve_design_input(project_root, args, is_explicit_legacy, module_scope_error, content)
+    comparison = _perform_consistency_comparison(project_root, content, headings, args, design_ctx)
+    return _assemble_and_output_report(project_root, args, design_ctx, comparison, is_explicit_legacy)
+
+if __name__ == '__main__':
+    sys.exit(main())

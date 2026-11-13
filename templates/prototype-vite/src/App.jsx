@@ -94,7 +94,8 @@ export default function App() {
       <Header className="app-header" style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 100 }}>
         <div className="brand">
           <img src="/logo.png" alt="logo" className="brand-logo" />
-          <span>{'原型系统'}</span>
+          {/* 生成原型时必须替换为真实项目名称（如智慧停车区、租金清分等），严禁使用“原型系统”“项目名称”等占位 */}
+          <span>{'项目名称'}</span>
         </div>
         <div className="module-tabs">
           {moduleList.map((m) => (

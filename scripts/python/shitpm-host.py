@@ -230,7 +230,9 @@ def remove_skill_mappings(host: str) -> None:
 # ── 全局规则 ─────────────────────────────────────────────────
 
 def write_global_rules(host: str) -> None:
-    bundle_root = host_bundle(host).as_posix()
+    # 写入真实路径而非 junction 路径：部分 agent 宿主的文件工具（glob/grep/stat 等）
+    # 拒绝穿越 reparse point，写 junction 路径会让模型在列目录/搜索时直接报错。
+    bundle_root = REPO_ROOT.as_posix()
     block = '\n'.join([
         START_MARKER,
         f'ShitPM bundle root: {bundle_root}',
@@ -278,9 +280,11 @@ def verify_global_rules(host: str) -> None:
     if 'ShitPM bundle root:' not in content and 'ShitPM 插件' not in content:
         raise RuntimeError(f'global rules missing ShitPM block: {target}')
     # 验证时统一兼容 POSIX 和 Windows 路径，与 write_global_rules 的写入格式保持一致。
-    bundle_ref_posix = host_bundle(host).as_posix()
-    bundle_ref_native = str(host_bundle(host))
-    if bundle_ref_posix not in content and bundle_ref_native not in content:
+    bundle_ref_posix = REPO_ROOT.as_posix()
+    bundle_ref_native = str(REPO_ROOT)
+    legacy_posix = host_bundle(host).as_posix()
+    legacy_native = str(host_bundle(host))
+    if not any(ref in content for ref in (bundle_ref_posix, bundle_ref_native, legacy_posix, legacy_native)):
         raise RuntimeError(f'global rules missing bundle ref: {target}')
 
 

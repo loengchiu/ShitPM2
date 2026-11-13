@@ -144,7 +144,11 @@ def main():
         tpl_root = Path(args.template_root).resolve()
     else:
         cand_tpl = proj_root / "templates" / "prototype-vite"
-        tpl_root = cand_tpl if cand_tpl.exists() else None
+        if cand_tpl.exists():
+            tpl_root = cand_tpl
+        else:
+            bundle_tpl = Path(__file__).resolve().parents[2] / "templates" / "prototype-vite"
+            tpl_root = bundle_tpl if bundle_tpl.exists() else None
 
     # 如果检测的目标正是模板本身，不需要执行 G5 自身比对
     if tpl_root and proto_root == tpl_root:

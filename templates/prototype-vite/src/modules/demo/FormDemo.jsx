@@ -33,7 +33,7 @@ export default function FormDemo() {
       />
 
       {/* 审批流 */}
-      <Card data-block="审批流" style={{ marginBottom: 16 }}>
+      <Card data-block="审批流">
         <Steps
           current={0}
           items={[{ title: '服务区发起' }, { title: '服务区确认' }, { title: '结束' }]}
@@ -41,7 +41,7 @@ export default function FormDemo() {
       </Card>
 
       {/* 表单：FormSection 承载分区 */}
-      <FormSection data-block="出库信息" title="出库信息" style={{ marginBottom: 16 }}>
+      <FormSection data-block="出库信息" title="出库信息">
         <Form
           form={form}
           layout="vertical"

@@ -112,6 +112,7 @@ body {
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
+  gap: 16px;
 }
 /* 侧栏菜单：文字色/悬停底/选中底与选中色全部由 theme 的 Menu token 提供；
    此处只补 token 无法表达的两条强化（选中项字重、选中父级标题同步品牌蓝） */
@@ -127,8 +128,30 @@ body {
   color: #606266;
   padding: 4px 0;
 }
+/* 一级页面无 PageHeader 时的页面级操作区 */
+.page-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
 .page-head {
-  margin-bottom: 16px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 0;
+}
+.page-head-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.page-head-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
 .page-title {
   font-size: 20px;
@@ -139,6 +162,36 @@ body {
   color: var(--text-tertiary);
   font-size: 13px;
   margin: 0;
+}
+/* 轻量列表工具栏：左侧筛选与右侧主操作保持同一行，禁止主按钮掉到第二行 */
+.tabler-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+  margin-bottom: 16px;
+}
+.tabler-toolbar-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+}
+.tabler-toolbar-main .ant-form-inline {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.tabler-toolbar-main .ant-form-item {
+  flex: 0 0 auto;
+  margin-bottom: 0;
+}
+.tabler-toolbar-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
 /* 表头不换行：避免表头文字被拆成两行 */
 .ant-table-thead th {
@@ -187,6 +240,13 @@ body {
 }
 
 @media (max-width: 640px) {
+  .page-head {
+    flex-wrap: wrap;
+  }
+  .page-head-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
   .app-header {
     gap: 8px;
     padding: 0 12px;

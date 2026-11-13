@@ -184,10 +184,15 @@ def main() -> int:
         raise AssertionError(f"超长叙述句未识别为 STYLE016 warning: {s16}")
     if "叙述句过长" not in s16[0].message:
         raise AssertionError(f"STYLE016 未标注叙述句类型: {s16[0].message}")
-    # 合规短句不报
+    if "句长上限" not in s16[0].suggestion or "禁止把逗号机械替换为句号" not in s16[0].suggestion:
+        raise AssertionError(f"STYLE016 未提示先压缩再拆句: {s16[0].suggestion}")
+    # 合规自然句不报
     ok_sent = "## 总体说明\n订单：业务订单。\n\n## 功能需求\n### 订单处理业务闭环\n###### 订单列表\n服务区管理员提交核对。账单进入待区域审核。\n"
     if any(i.code == "STYLE016" for i in STYLE.run_lint(ok_sent)):
-        raise AssertionError("合规短句不应报 STYLE016")
+        raise AssertionError("合规自然句不应报 STYLE016")
+    compound_ok = "## 总体说明\n订单：业务订单。\n\n## 功能需求\n### 订单处理业务闭环\n###### 订单列表\n服务区管理员负责账单核对、到账登记与多缴处理，区域中心与经营部依次负责审核确认。\n"
+    if any(i.code == "STYLE016" for i in STYLE.run_lint(compound_ok)):
+        raise AssertionError("阈值内的自然复合句不应报 STYLE016")
     # 动作标题之后的正文按操作步骤句判定（阈值更低）
     step_sample = ("## 总体说明\n订单：业务订单。\n\n## 功能需求\n### 订单处理业务闭环\n###### 订单列表\n"
                    "**提交核对**\n\n服务区管理员在订单处于待服务区核对状态且完成与商户的线下核验后，在详情页核对区域选择核对结果。\n")

@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/python/prd-consistency-check.py"
 
-DESIGN_EXTRA = """# 退款设计基线
+DESIGN_EXTRA = """# 退款 模块设计
 
 ## 页面清单
 
@@ -20,19 +20,63 @@ DESIGN_EXTRA = """# 退款设计基线
 |---|---|---|
 | 退款列表 | PC | 查看退款 |
 
-## 字段定义
+## 四、页面、区块、字段与操作设计
 
-| 字段 | 类型 | 必填 | 取值约束 | 默认值 | 业务来源 | 说明 |
-|---|---|---|---|---|---|---|
-| 退款编号 | 字符串 | 是 | 无 | 无 | 退款服务 | 退款唯一编号 |
+### 页面：退款列表
+- 页面目的：查看退款
+- 适用角色：运营人员
+- 进入条件：已登录
+- 数据范围：本组织
+- 主要状态：无状态机
 
-## 权限定义
+#### 区块：退款筛选
+- 区块目的：筛选
 
-### 退款列表
-- 运营人员：允许查看退款
+##### 字段表
+
+| 字段名称 | 业务含义 | 字段来源 | 展示条件 | 输入与编辑规则 | 取值与默认规则 | 交互方式 | 校验与反馈 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 退款编号 | 退款唯一编号 | 退款服务 | 始终 | 必填 | 系统生成 | 文本 | 无 |
 """
 
-DESIGN = """# 设计基线
+DESIGN = """# 订单 模块设计
+
+## 页面清单
+
+| 页面 | 终端 | 说明 |
+|---|---|---|
+| 订单列表 | PC | 查看订单 |
+
+## 三、状态机
+
+### 订单状态机
+
+| 当前状态 | 含义 | 操作人 | 触发事件 | 目标状态 | 限制条件 |
+| --- | --- | --- | --- | --- | --- |
+| 草稿 | 初始状态 | 用户 | 提交订单 | 已完成 | 无 |
+| 已完成 | 最终状态 | 系统 | 处理完成 | 无 | 无 |
+
+## 四、页面、区块、字段与操作设计
+
+### 页面：订单列表
+- 页面目的：查看订单
+- 适用角色：运营人员
+- 进入条件：已登录
+- 数据范围：本组织
+- 主要状态：草稿、已完成
+
+#### 区块：订单筛选
+- 区块目的：按条件筛选订单
+
+##### 字段表
+
+| 字段名称 | 业务含义 | 字段来源 | 展示条件 | 输入与编辑规则 | 取值与默认规则 | 交互方式 | 校验与反馈 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 订单编号 | 订单唯一编号 | 订单服务 | 始终 | 必填 | 系统生成 | 字符串 | 无 |
+| 状态 | 订单处理状态 | 订单服务 | 始终 | 下拉 | 草稿、已完成 | 枚举 | 无 |
+"""
+
+LEGACY_DESIGN = """# 设计基线
 
 ## 页面清单
 
@@ -404,9 +448,13 @@ PRD_PROSE_STATES = """# 订单 PRD
 
 订单编号为订单唯一编号。
 
-#### 4.1.5 状态与业务规则
+#### 4.1.5 状态迁移
 
-订单状态分为草稿、待审核与已完成三种枚举值。
+| 状态 | 动作 | 角色 | 条件 | 下一状态 | 失败保留 |
+| --- | --- | --- | --- | --- | --- |
+| 草稿 | 提交 | 经办人 | 无 | 待审核 | 草稿 |
+| 待审核 | 审核 | 审核人 | 无 | 已完成 | 待审核 |
+| 已完成 | 结束 | 系统 | 无 | 无 | 已完成 |
 """
 
 # 同名"状态"字段按对象区分（年度计划 vs 审批流程实例），不得跨对象误配属性。
@@ -845,9 +893,24 @@ def complete_object_unit_fixture(prd: str, design: str) -> str:
     return _ensure_required_object_slots(result)
 
 
-def run_case(prd: str, design: str = DESIGN, complete_structure: bool = True, module: str | None = None, extra_module_design: str | None = None):
+def run_case(
+    prd: str,
+    design: str = DESIGN,
+    complete_structure: bool = True,
+    module: str | None = None,
+    extra_module_design: str | None = None,
+    legacy: bool | None = None,
+):
     if complete_structure:
         prd = complete_object_unit_fixture(prd, design)
+
+    if legacy is None:
+        if not complete_structure:
+            legacy = False
+        else:
+            is_current_design = "### 页面：" in design or "## 四、页面" in design
+            legacy = not is_current_design
+
     with tempfile.TemporaryDirectory() as temp_dir:
         root = Path(temp_dir)
         (root / "output/design").mkdir(parents=True)
@@ -857,6 +920,8 @@ def run_case(prd: str, design: str = DESIGN, complete_structure: bool = True, mo
         command = [sys.executable, str(SCRIPT), "--project-root", str(root)]
         if module:
             command.extend(["--module", module])
+        if legacy:
+            command.append("--legacy")
         result = subprocess.run(
             command,
             capture_output=True,
@@ -1028,7 +1093,42 @@ def main() -> int:
     two_page_design = DESIGN.replace(
         "| 订单列表 | PC | 查看订单 |",
         "| 订单列表 | PC | 查看订单 |\n| 订单详情 | PC | 查看详情 |",
-    )
+    ) + """
+
+### 页面：订单详情
+- 页面目的：查看详情
+- 适用角色：运营人员
+- 进入条件：已登录
+- 数据范围：本组织
+- 主要状态：无状态机
+""" + """
+
+## 四、页面、区块、字段与操作设计
+
+### 页面：订单列表
+- 页面目的：查看订单
+- 适用角色：运营人员
+- 进入条件：已登录
+- 数据范围：本组织
+- 主要状态：无状态机
+
+#### 区块：订单筛选
+- 区块目的：筛选
+
+##### 字段表
+
+| 字段名称 | 业务含义 | 字段来源 | 展示条件 | 输入与编辑规则 | 取值与默认规则 | 交互方式 | 校验与反馈 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 订单编号 | 订单唯一编号 | 订单服务 | 始终 | 只读 | 系统生成 | 文本 | 无 |
+| 状态 | 订单处理状态 | 订单服务 | 始终 | 下拉 | 草稿、已完成 | 枚举 | 无 |
+
+### 页面：订单详情
+- 页面目的：查看详情
+- 适用角色：运营人员
+- 进入条件：已登录
+- 数据范围：本组织
+- 主要状态：无状态机
+"""
     page_mention_prd = PRD_BASE.replace(
         "运营人员查看订单编号和状态。",
         "运营人员查看订单编号和状态；订单详情由另一个页面打开。",
@@ -1116,7 +1216,7 @@ def main() -> int:
         raise AssertionError(f"主题指标未进入确定性多出字段分类: {report['classification']['deterministic_conflicts']['fields']}")
 
     enum_conflict = PRD_BASE.replace("草稿、已完成", "草稿、已归档").replace("| 状态 | 枚举 | 是 | 草稿、已归档 |", "| 状态 | 枚举 | 是 | 草稿、已归档 |")
-    code, report = run_case(enum_conflict)
+    code, report = run_case(enum_conflict, design=LEGACY_DESIGN, legacy=True)
     if code != 1 or report.get("exit_reason") != "deterministic_conflict":
         raise AssertionError(f"枚举冲突应阻断并返回 1: {code}, {report.get('exit_reason')}")
 
@@ -1127,21 +1227,21 @@ def main() -> int:
         raise AssertionError("角色与能力矩阵不得产生页面级权限反转")
 
     required_reversal = PRD_BASE.replace("| 订单编号 | 字符串 | 是 |", "| 订单编号 | 字符串 | 否 |", 1)
-    code, report = run_case(required_reversal)
+    code, report = run_case(required_reversal, design=LEGACY_DESIGN, legacy=True)
     if code != 1 or report.get("exit_reason") != "deterministic_conflict":
         raise AssertionError(f"必填反转应阻断并返回 1: {code}, {report.get('exit_reason')}")
     if not report["classification"]["deterministic_conflicts"]["field_attributes"]:
         raise AssertionError("必填反转未进入 deterministic_conflict 分类")
 
     omission = PRD_BASE.replace("| 状态 | 枚举 | 是 | 草稿、已完成 | 草稿 | 订单服务 | 订单处理状态 |\n", "")
-    code, report = run_case(omission)
+    code, report = run_case(omission, design=LEGACY_DESIGN, legacy=True)
     if code != 0 or report.get("exit_reason") != "possible_omission":
         raise AssertionError(f"可能遗漏应保留分类但返回 0: {code}, {report.get('exit_reason')}")
     if not report["classification"]["possible_omissions"]["fields"]:
         raise AssertionError("可能遗漏未输出分类详情")
 
     semantic = PRD_BASE.replace("| 订单编号 | 字符串 |", "| 订单编号 | 整数 |", 1)
-    code, report = run_case(semantic)
+    code, report = run_case(semantic, design=LEGACY_DESIGN, legacy=True)
     if code != 0 or report.get("exit_reason") != "needs_semantic_judgment":
         raise AssertionError(f"字段类型差异应返回语义判断/0: {code}, {report.get('exit_reason')}")
     if not report["classification"]["needs_semantic_judgment"]["attribute_mismatches"]:
@@ -1226,7 +1326,7 @@ def main() -> int:
 
     # P1 回归：内联枚举仍须拦截真实冲突（枚举值差异 → deterministic_conflict/1）。
     enum_conflict_new = NEW_TEMPLATE_5COL_PRD.replace("枚举：草稿、已完成", "枚举：草稿、已归档")
-    code, report = run_case(enum_conflict_new)
+    code, report = run_case(enum_conflict_new, design=LEGACY_DESIGN, legacy=True)
     if code != 1 or report.get("exit_reason") != "deterministic_conflict":
         raise AssertionError(f"新模板内联枚举冲突应阻断并返回 1: {code}, {report.get('exit_reason')}")
     enum_items = [item for item in report["classification"]["deterministic_conflicts"]["field_enums"] if item.get("name") == "状态"]
@@ -1234,14 +1334,14 @@ def main() -> int:
         raise AssertionError(f"内联枚举冲突未正确归类: {enum_items}")
 
     # P2-1 回归：枚举值仅空白差异（Design「10年」vs PRD「10 年」）不应判确定性冲突。
-    design_ws = DESIGN.replace("草稿、已完成", "10年、20年、永久")
+    design_ws = LEGACY_DESIGN.replace("草稿、已完成", "10年、20年、永久")
     prd_ws = PRD_BASE.replace("草稿、已完成", "10 年、20 年、永久")
-    code, report = run_case(prd_ws, design_ws)
+    code, report = run_case(prd_ws, design_ws, legacy=True)
     if code != 0 or report.get("exit_reason") != "ok":
         raise AssertionError(f"枚举空白差异应 ok/0: {code}, {report.get('exit_reason')}")
     # 真阳性仍须拦截：枚举值实质不同（「已归档」替换「永久」）判确定性冲突/1。
     enum_real = prd_ws.replace("10 年、20 年、永久", "10 年、20 年、已归档")
-    code, report = run_case(enum_real, design_ws)
+    code, report = run_case(enum_real, design_ws, legacy=True)
     if code != 1 or report.get("exit_reason") != "deterministic_conflict":
         raise AssertionError(f"枚举实质差异应确定性冲突: {code}, {report.get('exit_reason')}")
 
@@ -1359,11 +1459,11 @@ def main() -> int:
     if set(states_cs) != {"启用", "停用", "进行中", "已通过", "草稿", "已发出", "待签署"}:
         raise AssertionError(f"状态组合值/下一状态/箭头未正确提取: {states_cs}")
 
-    # 回归：PRD 用自然语言枚举状态时必须能提取（规范禁止正文用状态表）。
+    # 现行规范已采用状态迁移表表达状态，散文状态不再提取为确定性比对状态（归入 Review 语义审查）
     headings_ps = module.parse_headings(PRD_PROSE_STATES)
     prose_states = module.extract_prd_prose_states(PRD_PROSE_STATES, headings_ps)
-    if set(prose_states) != {"草稿", "待审核", "已完成"}:
-        raise AssertionError(f"自然语言状态枚举未正确提取: {prose_states}")
+    if prose_states:
+        raise AssertionError(f"散文状态不得被提取为确定性比对状态: {prose_states}")
 
     # 回归：下拉框/筛选项等界面构件里的括号枚举不是业务状态，不得被当状态来源。
     ui_prd = "## 详细需求说明\n\n筛选栏常设运行状态下拉框（全部状态、在营中、已停用）。\n"
@@ -1394,7 +1494,7 @@ def main() -> int:
         raise AssertionError(f"状态已提取时应报告 extracted: {report_prose['state_evaluation']}")
 
     # 回归：真漏掉的状态必须仍被检出，修复不得把状态维度做成摆设。
-    dropped_state = PRD_PROSE_STATES.replace("草稿、待审核与已完成", "草稿与已完成")
+    dropped_state = PRD_PROSE_STATES.replace("| 草稿 | 提交 | 经办人 | 无 | 待审核 | 草稿 |\n| 待审核 | 审核 | 审核人 | 无 | 已完成 | 待审核 |\n", "| 草稿 | 提交 | 经办人 | 无 | 已完成 | 草稿 |\n")
     _, report_dropped = run_case(dropped_state, DESIGN_WITH_STATE_MACHINE)
     if "待审核" not in report_dropped["states"]["missing"]:
         raise AssertionError(f"PRD 真漏的状态必须被检出: {report_dropped['states']}")
@@ -1484,3 +1584,214 @@ def test_prd_consistency_semantics() -> None:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# ── 2026-11-01 当前格式（对象单元 + 四级页面/五级区块/六级字段与操作）5 组回归测试 ──
+
+CURRENT_FORMAT_DESIGN = """# 订单 模块设计
+
+## 页面清单
+
+| 页面 | 终端 | 说明 |
+|---|---|---|
+| 订单列表 | PC | 查看订单 |
+
+## 三、状态机
+
+### 订单状态机
+
+| 当前状态 | 含义 | 操作人 | 触发事件 | 目标状态 | 限制条件 |
+| --- | --- | --- | --- | --- | --- |
+| 草稿 | 初始状态 | 用户 | 提交订单 | 已完成 | 无 |
+| 已完成 | 最终状态 | 系统 | 处理完成 | 无 | 无 |
+
+## 四、页面、区块、字段与操作设计
+
+### 页面：订单列表
+- 页面目的：查看订单
+- 适用角色：运营人员
+- 进入条件：已登录
+- 数据范围：本组织
+- 主要状态：草稿、已完成
+
+#### 区块：订单筛选
+- 区块目的：筛选订单
+
+##### 字段表
+
+| 字段名称 | 业务含义 | 字段来源 | 展示条件 | 输入与编辑规则 | 取值与默认规则 | 交互方式 | 校验与反馈 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 订单编号 | 订单唯一编号 | 订单服务 | 始终 | 只读 | 系统生成 | 文本 | 无 |
+| 状态 | 订单状态 | 订单服务 | 始终 | 下拉 | 草稿、已完成 | 下拉选择 | 无 |
+| 上/下行 | 线路方向 | 卡口系统 | 始终 | 只读 | 上行、下行 | 文本 | 无 |
+| 复核时间 | 审核完成时间 | 订单服务 | 始终 | 只读 | 系统时间 | 日期时间 | 无 |
+
+"""
+
+CURRENT_FORMAT_PRD_BASE = """# 订单 PRD
+
+## 总体说明
+
+### 页面清单
+
+| 页面/入口 | 终端 | 页面任务 |
+|---|---|---|
+| 订单列表 | PC | 查看订单 |
+
+## 功能需求
+
+### 订单管理
+
+#### 4.1.1 模块概览
+
+##### 功能概述
+
+订单管理维护订单。
+
+##### 角色与能力矩阵
+
+| 角色 | 查询 |
+|---|---|
+| 运营人员 | 可 |
+
+#### 4.1.2 订单
+
+##### 业务过程
+
+用户提交订单并完成处理。
+
+##### 状态迁移
+
+| 状态 | 动作 | 角色 | 条件 | 下一状态 | 失败保留 |
+| --- | --- | --- | --- | --- | --- |
+| 草稿 | 提交订单 | 用户 | 无 | 已完成 | 草稿 |
+| 已完成 | 处理完成 | 系统 | 无 | 无 | 已完成 |
+
+##### 对象规则
+
+###### 字段表
+
+| 字段 | 类型 | 必填 | 取值约束 | 默认值 | 业务来源 | 说明 |
+|---|---|---|---|---|---|---|
+| 订单编号 | 字符串 | 是 | 无 | 系统生成 | 订单服务 | 订单唯一编号 |
+| 状态 | 枚举 | 是 | 草稿、已完成 | 草稿 | 订单服务 | 订单状态 |
+| 上/下行 | 字符串 | 否 | 上行、下行 | 无 | 卡口系统 | 线路方向 |
+| 复核时间 | 日期时间 | 否 | 无 | 无 | 订单服务 | 审核完成时间 |
+
+##### 异常与边界
+
+网络异常时保留草稿。
+
+##### 验收场景
+
+| 场景 | 输入 | 预期输出 | 判定 |
+|---|---|---|---|
+| 提交订单 | 草稿订单 | 变为已完成 | 成功 |
+
+#### 4.1.4 页面功能
+
+##### 订单列表
+
+###### 页面任务
+
+查看和筛选订单。
+
+###### 订单筛选
+
+展示订单编号、状态、上/下行和复核时间。
+
+###### 操作
+
+**查询**
+"""
+
+REFUND_MODULE_DESIGN = """# 退款 模块设计
+
+## 四、页面、区块、字段与操作设计
+
+### 页面：退款列表
+- 页面目的：查看退款
+- 适用角色：运营人员
+- 进入条件：已登录
+- 数据范围：本组织
+- 主要状态：待审核、已退款
+
+#### 区块：退款筛选
+- 区块目的：筛选
+
+##### 字段表
+
+| 字段名称 | 业务含义 | 字段来源 | 展示条件 | 输入与编辑规则 | 取值与默认规则 | 交互方式 | 校验与反馈 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 退款状态 | 退款状态 | 退款服务 | 始终 | 下拉 | 待审核、已退款 | 下拉选择 | 无 |
+"""
+
+
+def test_current_format_baseline_ok() -> None:
+    """（1）合规对象单元基线 ok，退出码 0，确定性冲突为 0。"""
+    code, report = run_case(CURRENT_FORMAT_PRD_BASE, design=CURRENT_FORMAT_DESIGN, complete_structure=False, legacy=False)
+    assert code == 0, f"合规基线退出码应为 0: exit={code}, reason={report.get('exit_reason')}"
+    conflicts = report.get("classification", {}).get("deterministic_conflicts", {})
+    assert conflicts.get("count", 0) == 0, f"合规基线确定性冲突应为 0: {conflicts}"
+
+
+def test_current_format_prose_arrow_and_filter_parens_no_conflict() -> None:
+    """（2）正文含「订单提交 → 扣减库存」与「筛选状态（全部、启用）」不误报状态冲突。"""
+    prd = CURRENT_FORMAT_PRD_BASE.replace(
+        "##### 状态迁移",
+        "##### 状态迁移\n\n业务流转推进：订单提交 → 扣减库存。\n"
+    ).replace(
+        "展示订单编号、状态、上/下行和复核时间。",
+        "展示订单编号、状态、上/下行和复核时间。支持筛选状态（全部、启用）。"
+    )
+    code, report = run_case(prd, design=CURRENT_FORMAT_DESIGN, complete_structure=False, legacy=False)
+    assert code == 0, f"散文箭头与状态括号不应触发状态冲突阻断: exit={code}, reason={report.get('exit_reason')}"
+    state_conflicts = report.get("classification", {}).get("deterministic_conflicts", {}).get("states", [])
+    assert not state_conflicts, f"散文描述不得被提取为确定性冲突状态: {state_conflicts}"
+
+
+def test_current_format_slash_field_exact_match_no_fragments() -> None:
+    """（3）Design 含「上/下行」时 PRD 字段表写「上/下行」精确匹配、零碎片告警。"""
+    code, report = run_case(CURRENT_FORMAT_PRD_BASE, design=CURRENT_FORMAT_DESIGN, complete_structure=False, legacy=False)
+    variants = [
+        x["name"] for x in report.get("classification", {}).get("needs_semantic_judgment", {}).get("attribute_mismatches", [])
+        if x.get("issue") == "name_variant"
+    ]
+    assert "上" not in variants, f"上/下行 不应被拆出「上」碎片变体告警: {variants}"
+    assert "下行" not in variants, f"上/下行 不应被拆出「下行」碎片变体告警: {variants}"
+
+
+def test_current_format_hallucinated_field_common_suffix_rejected() -> None:
+    """（4）注入未定义字段「商户复核时间」按 D-2=A 触发 deterministic_conflict（退出码 1）。"""
+    prd = CURRENT_FORMAT_PRD_BASE.replace(
+        "| 复核时间 | 日期时间 | 否 | 无 | 无 | 订单服务 | 审核完成时间 |",
+        "| 商户复核时间 | 日期时间 | 否 | 无 | 无 | 订单服务 | 审核完成时间 |"
+    ).replace(
+        "展示订单编号、状态、上/下行和复核时间。",
+        "展示订单编号、状态、上/下行和商户复核时间。"
+    )
+    code, report = run_case(prd, design=CURRENT_FORMAT_DESIGN, complete_structure=False, legacy=False)
+    assert code == 1, f"注入未知字段「商户复核时间」剥离通用后缀后无匹配词干，必须触发 deterministic_conflict (exit=1): exit={code}, reason={report.get('exit_reason')}"
+    dc = report.get("classification", {}).get("deterministic_conflicts", {})
+    hallucinated = dc.get("design_index", []) + dc.get("fields", [])
+    assert any("商户复核时间" in str(x) for x in hallucinated), f"商户复核时间 应归入 deterministic_conflicts: {dc}"
+
+
+def test_current_format_multi_module_states_isolated() -> None:
+    """（5）多模块 Design 指定 --module A 时模块 B 的枚举状态不串入模块 A。"""
+    prd_cross_module = CURRENT_FORMAT_PRD_BASE.replace(
+        "| 草稿 | 提交订单 | 用户 | 无 | 已完成 | 草稿 |",
+        "| 草稿 | 提交订单 | 用户 | 无 | 已完成 | 草稿 |\n| 已完成 | 发起退款 | 用户 | 无 | 已退款 | 已完成 |"
+    )
+    code, report = run_case(
+        prd_cross_module,
+        design=CURRENT_FORMAT_DESIGN,
+        complete_structure=False,
+        module="订单",
+        extra_module_design=REFUND_MODULE_DESIGN,
+        legacy=False
+    )
+    # 指定 --module 订单 时，退款模块的「已退款」不应串入合法状态集合，必须触发冲突阻断
+    assert code == 1, f"跨模块状态「已退款」不应在 --module 订单 中被放行: exit={code}, reason={report.get('exit_reason')}"
+    hallucinated = report.get("states", {}).get("hallucinated", [])
+    assert "已退款" in hallucinated, f"「已退款」应被识别为模块 A 的幻觉状态: {hallucinated}"

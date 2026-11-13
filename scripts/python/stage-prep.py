@@ -179,10 +179,11 @@ def infer_entities_from_headings(headings: list, stage: str, project_root: Path 
                 count = counter.get(prefix, 0) + 1
                 counter[prefix] = count
                 entity_id = f"{prefix}-{stage}-{count:03d}"
+            cleaned_title = clean_page_title(title) if entity_type == "page" else title
             entities.append({
                 "id": entity_id,
                 "type": entity_type,
-                "title": title,
+                "title": cleaned_title,
                 "line": h["line"],
             })
 

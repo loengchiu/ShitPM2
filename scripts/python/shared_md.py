@@ -250,9 +250,53 @@ def clean_page_title(title: str) -> str:
     # 单数字前缀（如 1. / 1．）
     cleaned = re.sub(r'^\d+[．.]\s*', '', cleaned)
     cleaned = re.sub(r'^page[-_\s]?\d+\s*', '', cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r'^(?:页面|区块|字段|操作)[：:]\s*', '', cleaned)
     return cleaned.strip()
 
 
 # ── ID 分配 ─────────────────────────────────────────────────
 # 注：ID 分配逻辑由 stage-prep.py 各提取函数内联实现（标题匹配优先，否则 counter+1），
 # 无需独立函数。
+
+# ── 公共 Markdown 解析原语（F-6）───────────────────────────────
+
+def strip_code_blocks(content: str) -> str:
+    """排除 fenced code block（```...```），避免代码或图表语法被误识别。"""
+    lines = content.split("\n")
+    in_block = False
+    result = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_block = not in_block
+            result.append("")
+            continue
+        result.append("" if in_block else line)
+    return "\n".join(result)
+
+
+def lines_in_ranges(content: str, ranges: list) -> str:
+    """按行区间截取多段 Markdown 文本，区间外用空行填充保持行号不变。"""
+    lines = content.split("\n")
+    result = []
+    for idx, line in enumerate(lines, 1):
+        in_any = any(start <= idx and (end is None or idx < end) for start, end, _level in ranges)
+        result.append(line if in_any else "")
+    return "\n".join(result)
+
+
+def find_named_heading_ranges(headings: list, target_names: tuple) -> list:
+    """在标题列表中查找名称匹配的章节行区间。"""
+    ranges = []
+    for i, h in enumerate(headings):
+        title = strip_heading_number(h["title"]).strip()
+        if any(name in title for name in target_names):
+            start = h["line"]
+            end = None
+            for nxt in headings[i + 1:]:
+                if nxt["level"] <= h["level"]:
+                    end = nxt["line"]
+                    break
+            ranges.append((start, end, h["level"]))
+    return ranges
+

@@ -234,7 +234,7 @@ export function TablerEmptyState({ icon, title, description, action, compact, cl
 }
 
 export function TablerActionBar({ children }) {
-  return <div className="tabler-action-bar">{children}</div>;
+  return <div className="page-action-bar">{children}</div>;
 }
 
 // 内页底部版权行：页面内容最底部一行，放在 page-action-bar 之前

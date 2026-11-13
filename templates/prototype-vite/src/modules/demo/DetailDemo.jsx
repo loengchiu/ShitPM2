@@ -95,7 +95,7 @@ export default function DetailDemo() {
       <div data-block="缴费信息"><DetailList title="缴费信息" items={paymentInfo} variant="pair" /></div>
 
       {/* 收款明细 */}
-      <SectionCard data-block="收款明细" title="收款明细" style={{ marginBottom: 16 }}>
+      <SectionCard data-block="收款明细" title="收款明细">
         <DataTable columns={columns} dataSource={records} pagination={false} />
       </SectionCard>
 
