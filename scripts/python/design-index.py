@@ -864,11 +864,21 @@ def _extract_states(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     seen = set()
     for page in pages:
         raw = page.get("attributes", {}).get("states", "")
+        # 整行声明「无状态机」（含「无独立状态机」）时该页没有状态机；
+        # 括号里的说明文字不能按标点切成状态名。
+        if re.search(r"无.{0,6}状态机", raw):
+            continue
         for name in re.split(r"[,，、/；;|]+", raw):
             name = name.strip()
             # 排除“无状态机（xx页）”等散文片段：表示该页无状态机，并非状态名；
             # 同时排除括号不配对（被逗号切碎的句子残片）与纯描述文本。
             if not name or name in {"无", "无状态机", "不适用"} or name in seen:
+                continue
+            if "状态机" in name:
+                # 状态机名称（如「查看授权状态机」）不是状态名
+                continue
+            if len(name) > 12:
+                # 说明性长句不是状态名
                 continue
             if name.startswith("无状态机"):
                 continue

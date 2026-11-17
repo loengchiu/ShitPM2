@@ -1976,8 +1976,17 @@ def _design_enum_state_values_from_index(index: dict) -> set:
     return values
 
 
-def _extract_design_facts_from_index(index: dict) -> dict:
-    """从已按模块过滤的 verified Design Index 提取完整 DesignFacts 事实契约。"""
+def _extract_design_facts_from_index(index: dict, global_state_names: set | None = None) -> dict:
+    """从已按模块过滤的 verified Design Index 提取完整 DesignFacts 事实契约。
+
+    global_state_names 为过滤前索引里的全部状态机状态名，用于识别对跨模块基线状态的合法引用。
+    """
+    if global_state_names is None:
+        global_state_names = {
+            item.get("name")
+            for item in (index.get("states") or [])
+            if isinstance(item, dict) and item.get("name") and item.get("source") == "state_machine"
+        }
     sm_states = [s for s in index.get("states", []) if s.get("source") == "state_machine"]
     if not sm_states and index.get("state_machines"):
         sm_states = [
@@ -2010,6 +2019,7 @@ def _extract_design_facts_from_index(index: dict) -> dict:
         "operations": index.get("operations", []),
         "states": design_states,
         "deliverable_states": design_deliverable_states,
+        "global_state_names": global_state_names,
         "state_enum_values": _design_enum_state_values_from_index(index),
         "permissions": _design_permissions_from_index(index),
         "expected_page_names": [
@@ -2030,13 +2040,21 @@ def load_indexed_design_facts(project_root: Path, module_name: str | None) -> tu
     if index_error:
         return None, None, design_index_module, index_error, False
     
+    full_index = index
     module_scope_error = None
     if module_name:
         index, module_scope_error = _filter_design_index_for_module(project_root, index, module_name)
         if module_scope_error:
             return None, module_scope_error, design_index_module, None, from_file
 
-    design_facts = _extract_design_facts_from_index(index)
+    # 模块过滤只保留本模块文件定义的状态；系统级基线与跨模块契约里的状态
+    # 仍是 PRD 可以合法引用的词表，判定幻觉时不应视为不存在。
+    global_state_names = {
+        item.get("name")
+        for item in (full_index.get("states") or [])
+        if isinstance(item, dict) and item.get("name") and item.get("source") == "state_machine"
+    }
+    design_facts = _extract_design_facts_from_index(index, global_state_names)
     return design_facts, module_scope_error, design_index_module, None, from_file
 
 
@@ -2809,6 +2827,11 @@ def _perform_consistency_comparison(
             design_deliverable_states,
             prd_states, state_title_to_id, fuzzy_state_match,
         )
+        known_global_states = design_facts.get("global_state_names") if (indexed_active and design_facts) else set()
+        if known_global_states and state_result.get("hallucinated"):
+            state_result["hallucinated"] = [
+                name for name in state_result["hallucinated"] if name not in known_global_states
+            ]
     if design_deliverable_states:
         prd_enum_states = extract_prd_state_enum_values(tables)
         if indexed_active and design_facts:
