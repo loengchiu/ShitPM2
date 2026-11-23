@@ -96,9 +96,9 @@ MINIMAL_READ_SET = {
     "prototype": [
         "output/design/设计地图.md",
         "output/design/设计集清单.json",
-        "templates/prototype-vite",
-        "scripts/python/prototype-source-check.py",
+        "templates/prototype",
         "references/prototype-writing.md",
+        "references/prototype-page-types.md",
     ],
     "fix": [],
     "design-review": [

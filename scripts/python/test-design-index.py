@@ -236,6 +236,10 @@ class DesignIndexTests(unittest.TestCase):
                 'export const routes = [{ path: "/orders", title: "订单列表", module: "订单", component: OrderPage }, { path: "*", element: <Placeholder /> }];\n',
                 encoding="utf-8",
             )
+            (path / "workflow.js").write_text(
+                'export const workflows = { order: { states: { pending: { label: "待处理" }, done: { label: "已完成" } }, actions: [{ key: "query", label: "查询", operation: "查询", from: ["pending"] }] } };\n',
+                encoding="utf-8",
+            )
         code, output = self.run_cli("compile")
         self.assertEqual(code, 0, output)
 
@@ -428,25 +432,17 @@ class DesignIndexTests(unittest.TestCase):
 
     def test_prototype_detects_missing_state_and_added_operation(self):
         self.write_downstream(html=VALID_HTML)
-        missing = VALID_HTML.replace('data-state="已完成">已完成', "")
-        (self.root / "output" / "prototype" / "src" / "OrderPage.jsx").write_text(missing, encoding="utf-8")
-        run = self.run_downstream("prototype-consistency-check.py")
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        report = json.loads(run.stdout)
-        self.assertTrue(any(
-            item.get("name") == "已完成"
-            for item in report["classification"]["needs_semantic_judgment"]
-        ))
-
-        added = VALID_HTML.replace('<button data-operation="查询">查询</button>', '<button data-operation="查询">查询</button><button data-operation="删除">删除</button>')
-        (self.root / "output" / "prototype" / "src" / "OrderPage.jsx").write_text(added, encoding="utf-8")
+        wf_path = self.root / "output" / "prototype" / "src" / "workflow.js"
+        wf_path.write_text(
+            'export const workflows = { order: { states: { pending: { label: "待处理" }, ghost: { label: "幽灵状态" } }, actions: [{ key: "delete", label: "删除", operation: "删除", from: ["pending"] }] } };\n',
+            encoding="utf-8",
+        )
         run = self.run_downstream("prototype-consistency-check.py")
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         report = json.loads(run.stdout)
-        self.assertTrue(any(
-            item.get("name") == "删除"
-            for item in report["classification"]["deterministic_conflicts"]
-        ))
+        conflict_names = {item.get("name") for item in report["classification"]["deterministic_conflicts"]}
+        self.assertIn("幽灵状态", conflict_names)
+        self.assertIn("删除", conflict_names)
 
 
     def test_invalid_manifest_type_is_reported_not_silently_empty(self):

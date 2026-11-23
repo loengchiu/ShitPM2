@@ -35,9 +35,9 @@ PRD 按业务闭环组织并分段完成，核心是 4.x.6 功能详细说明。
 
 再看原型这块，
 
-ShitPM 产出的不是静态纸片，而是一套标准的 Vite + React 18 + Ant Design 6 源码工程。
+ShitPM 产出的不是静态纸片，而是一套零构建、即改即预览的 React 18 + Ant Design 6 交互原型。
 表格遵从 Ant Design 官方规范，支持真实钉列、横向滚动与折叠筛选。弹窗、抽屉、分步表单与状态机禁用全是真实可跑的代码。原型内置了角色切换器，切换管理员或经办人，能立刻看到对应的真实界面与操作权限。
-工程根目录下提供了「原型工具.bat」，双击即可完成本地开发预览、打包构建，甚至通过 Wrangler 一键部署到 Cloudflare Pages 进行在线演示。
+工程根目录下提供了「原型工具.bat」，无需安装 `node_modules` 或等待构建，双击即可启动本地预览，或通过 Wrangler 一键上传到 Cloudflare Pages 进行在线演示。
 
 还有改动时的杀手锏，同步修复，
 
@@ -105,7 +105,7 @@ python scripts/python/shitpm-host.py install --host agents
 | spm-align | 需求对齐，将零散材料沉淀为事实基线，识别高影响未知 |
 | spm-design | 产品设计建模，生成多文件唯一事实体系（支持简单模式与完整模式） |
 | spm-prd | PRD 生成，基于设计事实闭包直接产出研发可评审的规格文档 |
-| spm-prototype | 原型生成，构建 Vite + React 18 + Ant Design 6 标准前端工程 |
+| spm-prototype | 原型生成，产出零构建 React 18 + Ant Design 6 交互原型 |
 | spm-fix | 同步修复，将变更沿事实链精准传播，联动更新 PRD 与原型 |
 | spm-design-review | 设计独立审查，提供第二意见挑出逻辑盲区 |
 | spm-prd-review | PRD 独立审查，检查场景覆盖、业务闭环与规则落地 |

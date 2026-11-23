@@ -15,18 +15,18 @@
 | 官方资产 | 是否引入 | 原因 |
 | :-- | :-- | :-- |
 | `references/` 6 个 md（约 290KB） | **引入** | 纯规则 + 通用写法示例，零依赖 |
-| `references/global-style.css`（76KB） | **不引入** | antd5 原生配色（`--color-primary: #1677ff`），与本库 Tabler 颜色主题冲突 |
+| `references/global-style.css`（76KB） | **不引入** | 本库直接使用 Ant Design 6 原生默认主题与 `templates/prototype/src/styles/global.css`，不额外照搬旧 CSS 变量表 |
 | `scripts/` 32 个 TSX 模板 | **不引入** | 依赖 Pro 系列组件包（beta），本库不引入任何重型组件库 |
 
-## 总口径（2026-09-11 拍板）
+## 总口径
 
-**尺寸、字号、间距、阴影、控件规格与结构规则一律照官方原文执行；仅颜色换 Tabler。** 主题文件只保留颜色 token，不覆盖任何非颜色项，官方默认自行生效。
+**尺寸、字号、间距、阴影、颜色、控件规格与结构规则直接采用 Ant Design 6 原生默认主题与官方规范。** 页面与组件通过 `theme.useToken()` 读取语义 token，不自造第二套配色主题。
 
 官方原文中出现的 Pro 系列增强组件写法（表格 / 表单 / 卡片等的高级封装组件），一律按语义等价的 antd 原生组件实现（Table / Form / Card + 组合），本库不引入该依赖；其描述的**布局结构、间距节奏与交互规则**仍然有效。
 
 ## 三条转换规则（读任何一章前先看这里）
 
-1. **颜色一律用本库主题，不用官方色。** 官方文档基于 antd5 默认蓝（`--color-primary: #1677ff`、success `#52c41a`、warning `#faad14`、error `#ff4d4f`）。本库是 Tabler 主题（主色 `#066fd1`）。文档里出现的任何色值只作**语义标签**理解（"主色""成功色""警示色"），实际取值以 `templates/prototype-vite/src/theme/tablerTheme.ts` 与 `src/styles/global.css` 为准。
+1. **颜色使用 Ant Design 6 原生默认色板。** 官方文档色值（如主色 `#1677ff`、success `#52c41a`、warning `#faad14`、error `#ff4d4f`）与本库原生默认主题同源；代码中不写死色值字符串，统一通过 `theme.useToken()` 或 Ant Design 语义组件属性读取。
 
 2. **`var(--xxx)` 只取数值语义，不照抄变量名。** 本库未定义官方 `global-style.css` 那套变量（`--padding-lg` / `--color-text` / `--nav-space-6` 等）。遇到时按其**字面数值**换算：`var(--padding-lg)` → `24px`，`var(--color-text)` → 本库正文色 token。
 
@@ -43,15 +43,15 @@
 | 间距 · 大 | `--padding-lg` | 24px | 内容区 24px ✅ 一致 |
 | 正文字号 | `--font-size-sm` | 14px | 14px ✅ 一致 |
 | 顶部导航高 | `--nav-header-height` | 56px | 56px ✅ 一致 |
-| 表头底色 | `--color-table-header-bg` | `#fafafa` | `#f9fafb`（**以本库为准**） |
+| 表头底色 | `--color-table-header-bg` | `#fafafa` | `#fafafa`（Antd 6 原生默认 ✅ 一致） |
 
-> 结论：官方与本库在**圆角/间距/字号/导航高**上完全同源，只有**品牌色**不同。因此官方规则可直接执行，只需替换颜色。
+> 结论：本库在颜色、圆角、间距、字号与导航高度上均直接对齐 Ant Design 6 原生默认主题，官方结构与交互规则可直接执行。
 
 ## 图表章节的额外说明
 
 `components_Chart.md` 基于 `@ant-design/charts`（10 处引用），本库使用 **ECharts**。
 **适用**：图表选型、容器规则、标题与操作区、视觉规格、Tooltip 规则、颜色/图例/标签规范、数据表达、加载/空态/错误态、指标卡全部规则。
-**不适用**：`@ant-design/charts` 的 API 写法，实现时改用本库 ECharts。
+**不适用**：`@ant-design/charts` 的 API 写法，实现时改用 `templates/prototype/src/shared/charts/Chart.jsx`（ECharts）。
 
 ## 页面标题区的额外说明（官方有规则，本库不适用）
 
@@ -61,11 +61,11 @@
 - 一级页面同样不渲染右上返回（没有上级可回）。
 - 仅**内页**（从列表 / 详情 / 流程下钻进入、需要回到上级的页面）按官方规格渲染页面标题区。
 
-判定方式、禁止项与官方各节的取舍以 [`references/prototype-page-types.md`](../../prototype-page-types.md) §一「一级页面与内页的标题口径」为唯一权威；本节只说明官方规范在该处的适用范围，不复述判据。
+判定方式、禁止项与官方各节的取舍以 [`references/prototype-page-types.md`](../../prototype-page-types.md)「一级页面与内页的标题口径」为唯一权威；本节只说明官方规范在该处的适用范围，不复述判据。
 
 ## 已知缺口（本库自行补充，官方 6 章均 0 处）
 
-- **固定表头（sticky header）**：官方未涉及。本库规则见 `references/prototype-visual-spec.md` 表格章节与 `references/prototype-component-behavior.md`。
+- **固定表头（sticky header）**：官方未涉及。本库规则见 `references/prototype-visual-spec.md`。
 
 ## 原文完整性
 

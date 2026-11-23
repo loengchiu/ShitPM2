@@ -1,0 +1,328 @@
+/* 全局基础布局样式：视觉色板与阴影全部遵循 Ant Design 6 默认主题（通过 theme.useToken() 驱动） */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  height: 56px;
+  padding: 0 16px;
+  line-height: normal;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  font-size: 20px;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+.brand-logo {
+  height: 30px;
+  width: auto;
+}
+
+.user-info {
+  font-size: 14px;
+}
+
+.module-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.module-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 15px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s;
+}
+
+.page-tabs-bar {
+  padding: 8px 16px 0;
+  overflow: hidden;
+}
+
+.page-tabs-bar .ant-tabs-nav {
+  margin: 0;
+}
+
+.page-tabs-bar .ant-tabs-nav-wrap {
+  overflow-x: auto;
+}
+
+.page-tabs-bar .ant-tabs-tab {
+  padding: 4px 8px !important;
+  border-radius: 6px 6px 0 0;
+  font-size: 12px;
+}
+
+.content-wrap {
+  display: flex;
+  flex-direction: column;
+  margin-left: 240px;
+  padding: 113px 24px 16px;
+  min-height: 100vh;
+  box-sizing: border-box;
+}
+
+.page-content {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.page-content > * {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 16px;
+}
+
+.ant-menu-light .ant-menu-item-selected,
+.ant-menu-light .ant-menu-submenu-selected > .ant-menu-submenu-title {
+  font-weight: 500;
+}
+
+.page-footer {
+  text-align: right;
+  font-size: 14px;
+  color: rgba(0, 0, 0, 0.45);
+  padding: 4px 0;
+}
+
+.page-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 0;
+}
+
+.page-head-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.page-head-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.page-title {
+  font-size: 20px;
+  font-weight: 600;
+  margin: 0 0 4px;
+}
+
+.page-sub {
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 13px;
+  margin: 0;
+}
+
+.proto-metric-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.proto-metric-card-value {
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.proto-metric-card-trend {
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.proto-icon-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  font-size: 16px;
+}
+
+.proto-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+  margin-bottom: 16px;
+}
+
+.proto-toolbar-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.proto-toolbar-main .ant-form-inline {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+.proto-toolbar-main .ant-form-item {
+  flex: 0 0 auto;
+  margin-bottom: 0;
+}
+
+.proto-toolbar-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.proto-query-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+.proto-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  margin-bottom: 12px;
+}
+
+.proto-field-control {
+  width: 100%;
+}
+
+.proto-toolbar .proto-field-control {
+  width: auto;
+  display: inline-block;
+}
+
+.ant-table-thead th {
+  white-space: nowrap;
+}
+
+.page-action-bar {
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  margin-left: -24px;
+  margin-right: -24px;
+  margin-bottom: -16px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 24px;
+  z-index: 50;
+}
+
+.detail-list table,
+.detail-list-textarea table {
+  table-layout: fixed;
+}
+
+.detail-list .ant-descriptions-item-label,
+.detail-list-textarea .ant-descriptions-item-label {
+  min-width: 120px;
+}
+
+.detail-list .ant-descriptions-item-label {
+  width: 17% !important;
+}
+
+.detail-list .ant-descriptions-item-content {
+  width: 33% !important;
+}
+
+.detail-list-textarea .ant-descriptions-item-label {
+  width: 17% !important;
+}
+
+.detail-list-textarea .ant-descriptions-item-content {
+  width: 83% !important;
+}
+
+@media (max-width: 640px) {
+  .page-head {
+    flex-wrap: wrap;
+  }
+  .page-head-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .app-header {
+    gap: 8px;
+    padding: 0 12px;
+  }
+  .brand span,
+  .user-info span {
+    display: none;
+  }
+  .module-tabs {
+    gap: 0;
+  }
+  .module-tab {
+    padding: 6px 8px;
+    font-size: 0;
+  }
+  .ant-layout-sider {
+    display: none;
+  }
+  .page-tabs-bar {
+    left: 0 !important;
+    padding-inline: 12px;
+  }
+  .content-wrap {
+    margin-left: 0;
+    padding-inline: 16px;
+  }
+  .page-action-bar {
+    margin-left: -16px;
+    margin-right: -16px;
+  }
+  .detail-list .ant-descriptions-view,
+  .detail-list-textarea .ant-descriptions-view {
+    overflow-x: auto;
+  }
+}

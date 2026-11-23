@@ -1,0 +1,22 @@
+# 原型（Prototype）
+
+## 用户操作
+
+请双击 `原型工具.bat`，按数字选择操作：
+
+1. 本地预览
+2. 上传到 Cloudflare（需先由 AI 配置 `wrangler.toml`）
+0. 退出
+
+全程无需安装 `node_modules`，也无需执行构建命令。
+
+## 目录说明（面向 AI）
+
+- `index.html`：零构建入口与多文件 `.jsx` 模块加载器
+- `vendor/`：预打包运行时（`runtime.js` + `babel.min.js`），禁止手动修改
+- `src/project.config.js`：项目名称与页脚版权配置
+- `src/routes.jsx`：路由与一级/内页归属配置
+- `src/workflow.js`：状态机状态标签与流转动作配置
+- `src/modules/`：业务页面模块（直接编写 `.jsx`，保存即生效）
+- `src/shared/devcheck.js`：本地预览期 DOM 规则自检（仅 `localhost`/`127.0.0.1` 或 `?devcheck=1` 激活）
+- `wrangler.toml`：由 AI 在用户确认项目名后生成（`name = "..."`）

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,9 +28,10 @@ DESIGN = """# 测试系统 Design
 
 ##### 字段：订单编号
 业务含义：订单的唯一业务编号
+必填：是
 来源：订单服务
 展示条件：始终展示
-输入编辑：可输入
+输入编辑：可输入，不可修改已有值
 取值默认：默认空值
 交互：文本输入
 校验反馈：格式错误时提示
@@ -44,6 +44,46 @@ DESIGN = """# 测试系统 Design
 状态变化：无
 失败恢复：保留当前筛选条件并提示
 去向：仍停留在订单列表
+
+#### 状态机：订单状态流转
+| 状态 | 含义 | 操作人 | 触发动作 | 下一状态 | 限制条件 |
+| --- | --- | --- | --- | --- | --- |
+| 待处理 | 刚创建 | 运营人员 | 确认处理 | 已完成 | 无 |
+| 已完成 | 已结单 | — | — | — | 终态 |
+"""
+
+DEFAULT_ROUTES = """import { OrderedListOutlined } from '@ant-design/icons';
+import Home from './modules/home/Home.jsx';
+import Orders from './modules/orders/Orders.jsx';
+import NotFound from './shared/NotFound.jsx';
+
+export const routes = [
+  { path: '/', title: '首页', component: Home, menu: true, module: null, pinned: true },
+  { path: '/orders', title: '订单列表', component: Orders, menu: true, module: '测试', icon: <OrderedListOutlined /> },
+  { path: '*', title: '页面不存在', component: NotFound, menu: false },
+];
+"""
+
+DEFAULT_WORKFLOW = """// 业务状态机定义
+export const workflows = {
+  order: {
+    states: {
+      pending: { label: '待处理', color: 'warning' },
+      done: { label: '已完成', color: 'success' },
+    },
+    actions: [
+      {
+        key: 'confirm',
+        label: '确认处理',
+        operation: '确认处理',
+        from: ['pending'],
+        roles: ['operator'],
+        confirm: { title: '确认处理订单？', scope: '状态将流转为已完成' },
+      },
+    ],
+  },
+};
+export default workflows;
 """
 
 
@@ -62,12 +102,18 @@ def run(script: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def write_fixture(root: Path, *, routes: str | None = None, source: str | None = None) -> None:
+def write_fixture(
+    root: Path,
+    *,
+    routes: str | None = None,
+    workflow: str | None = DEFAULT_WORKFLOW,
+    design_text: str = DESIGN,
+) -> None:
     design_dir = root / "output" / "design"
     module_dir = design_dir / "模块设计" / "测试"
     module_dir.mkdir(parents=True, exist_ok=True)
     design_path = module_dir / "测试系统.md"
-    design_path.write_text(DESIGN, encoding="utf-8")
+    design_path.write_text(design_text, encoding="utf-8")
     digest = hashlib.sha256(design_path.read_bytes()).hexdigest()
     manifest = {
         "schema_version": "shitpm-design-set/v1",
@@ -90,243 +136,149 @@ def write_fixture(root: Path, *, routes: str | None = None, source: str | None =
 
     src = root / "output" / "prototype" / "src"
     src.mkdir(parents=True, exist_ok=True)
-    (src / "routes.jsx").write_text(routes or """export const routes = [
-  { path: '/orders', title: '订单列表', component: Orders, menu: true, module: '测试' },
-  { path: '*', title: '页面不存在', component: NotFound, menu: false },
-];
-""", encoding="utf-8")
-    (src / "Orders.jsx").write_text(source or """export default function Orders() {
-  return <main data-page="订单列表"><section data-block="筛选条件">
-    <input data-field="订单编号" />
-    <button data-operation="查询">查询</button>
-    <span data-state="待处理">待处理</span>
-    <span data-state="已完成">已完成</span>
-  </section></main>;
-}
-""", encoding="utf-8")
+    (src / "routes.jsx").write_text(routes if routes is not None else DEFAULT_ROUTES, encoding="utf-8")
+    if workflow is not None:
+        (src / "workflow.js").write_text(workflow, encoding="utf-8")
     result = run(INDEX, "compile", "--project-root", str(root))
     check(result.returncode == 0, "fixture Design Index 编译失败: " + result.stdout + result.stderr)
 
 
 def payload(result: subprocess.CompletedProcess[str]) -> dict:
-    check(result.stdout.strip(), result.stdout + result.stderr)
+    check(bool(result.stdout.strip()), result.stdout + result.stderr)
     return json.loads(result.stdout)
 
 
-def test_valid_and_stable_output() -> None:
-    with tempfile.TemporaryDirectory(prefix="spm-prototype-consistency-") as name:
+def test_valid_routes_and_workflow_pass() -> None:
+    with tempfile.TemporaryDirectory(prefix="spm-pcc-") as name:
         root = Path(name)
         write_fixture(root)
         result = run(CHECK, "--project-root", str(root))
         data = payload(result)
         check(result.returncode == 0, result.stdout)
-        check(set(data["classification"]) == {"deterministic_conflicts", "possible_omissions", "needs_semantic_judgment"}, result.stdout)
-        check("summary" in data and "exit_reason" in data, result.stdout)
+        check(data["ok"] is True, result.stdout)
+        check(set(data["classification"]) == {"deterministic_conflicts"}, result.stdout)
         check(data["summary"]["deterministic_conflicts"] == 0, result.stdout)
+        check(data["exit_reason"] == "no_static_conflict", result.stdout)
+        check("/" in data["source"]["shell_home_routes"], result.stdout)
 
 
-def test_unknown_route_is_deterministic_conflict() -> None:
-    with tempfile.TemporaryDirectory(prefix="spm-prototype-consistency-") as name:
+def test_unregistered_route_and_missing_title_are_conflicts() -> None:
+    with tempfile.TemporaryDirectory(prefix="spm-pcc-") as name:
         root = Path(name)
         write_fixture(root, routes="""export const routes = [
   { path: '/evil', title: '未授权页面', component: Evil, module: '测试' },
+  { path: '/no-title', element: <Orders /> },
 ];
 """)
-        data = payload(run(CHECK, "--project-root", str(root)))
-        check(data["exit_reason"] == "deterministic_conflict", str(data))
-        check(any(item["code"] == "unregistered_route" for item in data["classification"]["deterministic_conflicts"]), str(data))
-
-
-def test_unknown_explicit_anchors_are_deterministic_conflicts() -> None:
-    with tempfile.TemporaryDirectory(prefix="spm-prototype-consistency-") as name:
-        root = Path(name)
-        write_fixture(root, source='<main data-page="订单列表" data-field="未授权字段"><button data-operation="未授权操作">删库</button><span data-state="未授权状态" /></main>')
-        data = payload(run(CHECK, "--project-root", str(root)))
+        result = run(CHECK, "--project-root", str(root))
+        data = payload(result)
+        check(result.returncode == 1, result.stdout)
+        check(data["ok"] is False, result.stdout)
+        check(data["exit_reason"] == "deterministic_conflict", result.stdout)
         conflicts = data["classification"]["deterministic_conflicts"]
-        check(run(CHECK, "--project-root", str(root)).returncode == 1, str(data))
-        check(sum(item["code"] == "unknown_explicit_anchor" for item in conflicts) == 3, str(data))
+        paths = {item.get("path") for item in conflicts if item.get("code") == "unregistered_route"}
+        check(paths == {"/evil", "/no-title"}, str(conflicts))
 
 
-def test_missing_route_and_anchors_are_not_blocking() -> None:
-    with tempfile.TemporaryDirectory(prefix="spm-prototype-consistency-") as name:
+def test_unknown_workflow_state_and_operation_are_conflicts() -> None:
+    with tempfile.TemporaryDirectory(prefix="spm-pcc-") as name:
         root = Path(name)
-        write_fixture(root, routes="export const routes = [{ path: '*', title: '页面不存在', component: NotFound }];", source="export default function Orders() { return <button>普通按钮</button>; }")
+        write_fixture(root, workflow="""export const workflows = {
+  order: {
+    states: {
+      pending: { label: '待处理', color: 'warning' },
+      ghost: { label: '幽灵状态', color: 'error' },
+    },
+    actions: [
+      { key: 'nuke', label: '删库', operation: '删库', from: ['missing_key'] },
+    ],
+  },
+};
+""")
+        result = run(CHECK, "--project-root", str(root))
+        data = payload(result)
+        check(result.returncode == 1, result.stdout)
+        codes = {item["code"] for item in data["classification"]["deterministic_conflicts"]}
+        check(
+            codes == {
+                "unknown_workflow_state",
+                "unknown_workflow_operation",
+                "unknown_workflow_transition_state",
+            },
+            str(data),
+        )
+
+
+def test_workflow_absent_is_allowed_for_simple_prototype() -> None:
+    with tempfile.TemporaryDirectory(prefix="spm-pcc-") as name:
+        root = Path(name)
+        write_fixture(root, workflow=None)
         result = run(CHECK, "--project-root", str(root))
         data = payload(result)
         check(result.returncode == 0, result.stdout)
-        check(data["summary"]["possible_omissions"] > 0, result.stdout)
-        check(data["summary"]["needs_semantic_judgment"] > 0, result.stdout)
-        check(data["exit_reason"] == "possible_omission", result.stdout)
+        check(data["source"]["workflow_present"] is False, result.stdout)
+        check(data["summary"]["deterministic_conflicts"] == 0, result.stdout)
 
 
-def test_placeholder_route_and_unanchored_button_are_review_items() -> None:
-    with tempfile.TemporaryDirectory(prefix="spm-prototype-consistency-") as name:
+def test_compact_routes_and_jsx_props_parse_cleanly() -> None:
+    with tempfile.TemporaryDirectory(prefix="spm-pcc-") as name:
         root = Path(name)
-        write_fixture(root, routes="""export const routes = [
-  { path: '/orders', title: '订单列表', component: Placeholder, placeholder: '占位' },
-];
-""", source="export default function Orders() { return <button>查询</button>; }")
-        data = payload(run(CHECK, "--project-root", str(root)))
-        codes = {item["code"] for values in data["classification"].values() for item in values}
-        check("placeholder_route" in codes and "unanchored_button" in codes, str(data))
-        check(data["exit_reason"] == "possible_omission", str(data))
-
-
-def test_route_title_variation_is_not_a_deterministic_conflict() -> None:
-    with tempfile.TemporaryDirectory(prefix="spm-prototype-consistency-") as name:
-        root = Path(name)
-        write_fixture(root, routes="""export const routes = [{ path: '/orders', title: '订单管理', component: Orders, module: '测试' }];
-""")
-        data = payload(run(CHECK, "--project-root", str(root)))
-        codes = {item["code"] for item in data["classification"]["possible_omissions"]}
-        check(data["summary"]["deterministic_conflicts"] == 0, str(data))
-        check("route_page_identity_unresolved" in codes, str(data))
-        check(not any(item["code"] == "design_page_without_route" for item in data["classification"]["possible_omissions"]), str(data))
-
-
-def test_element_route_without_title_is_not_a_deterministic_conflict() -> None:
-    with tempfile.TemporaryDirectory(prefix="spm-prototype-consistency-") as name:
-        root = Path(name)
-        write_fixture(root, routes="""export const routes = [{ path: '/orders', element: <Orders /> }];
-""")
-        data = payload(run(CHECK, "--project-root", str(root)))
-        check(data["summary"]["deterministic_conflicts"] == 0, str(data))
-        check(any(item["code"] == "route_page_identity_unresolved" for item in data["classification"]["possible_omissions"]), str(data))
-
-
-def test_js_string_html_is_not_an_explicit_anchor() -> None:
-    with tempfile.TemporaryDirectory(prefix="spm-prototype-consistency-") as name:
-        root = Path(name)
-        write_fixture(root, source="const html = '<div data-page=\"未授权页面\"></div>';")
-        data = payload(run(CHECK, "--project-root", str(root)))
-        check(not any(item.get("name") == "未授权页面" for item in data["classification"]["deterministic_conflicts"]), str(data))
-
-
-def test_self_closing_button_is_a_semantic_review_item() -> None:
-    with tempfile.TemporaryDirectory(prefix="spm-prototype-consistency-") as name:
-        root = Path(name)
-        write_fixture(root, source="export default function Orders() { return <button aria-label=\"删除\" />; }")
-        data = payload(run(CHECK, "--project-root", str(root)))
-        items = data["classification"]["needs_semantic_judgment"]
-        check(any(item["code"] == "unanchored_button" and item["name"] == "删除" for item in items), str(data))
-
-
-def test_compact_route_array_does_not_hide_later_routes() -> None:
-    with tempfile.TemporaryDirectory(prefix="spm-prototype-consistency-") as name:
-        root = Path(name)
-        write_fixture(root, routes="export const routes = [{path:'/orders',title:'订单列表',component:Orders},{path:'/evil',title:'未授权页面',component:Evil}];")
-        data = payload(run(CHECK, "--project-root", str(root)))
-        conflicts = data["classification"]["deterministic_conflicts"]
-        check(any(item["code"] == "unregistered_route" and item["path"] == "/evil" for item in conflicts), str(data))
-
-
-def test_excluded_directories_and_hidden_content_are_ignored() -> None:
-    with tempfile.TemporaryDirectory(prefix="spm-prototype-consistency-") as name:
-        root = Path(name)
-        write_fixture(root)
-        proto = root / "output" / "prototype"
-        for directory in ("dist", "node_modules", "prototype-p0"):
-            target = proto / directory
-            target.mkdir()
-            (target / "bad.jsx").write_text('<div data-page="未授权页面" />', encoding="utf-8")
-        (proto / "src" / "Hidden.jsx").write_text("/* <div data-page='未授权页面' /> */\nconst x = '<div data-page=\\\"未授权页面\\\" />';", encoding="utf-8")
-        data = payload(run(CHECK, "--project-root", str(root)))
-        check(not any(item.get("name") == "未授权页面" for item in data["classification"]["deterministic_conflicts"]), str(data))
-
-
-def test_demo_fixture_is_checked_without_design_conflict() -> None:
-    with tempfile.TemporaryDirectory(prefix="spm-prototype-consistency-") as name:
-        root = Path(name)
-        routes = """export const routes = [
-  { path: "/orders", title: "订单列表", component: Orders, module: "测试" },
-  { path: "/detail", title: "详情样张", component: DetailDemo, module: "样张" },
-  { path: "*", title: "页面不存在", component: NotFound },
-];
-"""
-        write_fixture(root, routes=routes)
-        demo_dir = root / "output" / "prototype" / "src" / "modules" / "demo"
-        demo_dir.mkdir(parents=True, exist_ok=True)
-        (demo_dir / "DetailDemo.jsx").write_text(
-            "<main data-page=\"商户详情\"><button data-operation=\"编辑\">编辑</button></main>",
-            encoding="utf-8",
+        write_fixture(
+            root,
+            routes="export const routes=[{path:'/orders',title:'订单列表',icon:<OrderedListOutlined style={{fontSize:16}} />,component:Orders},{path:'/evil',title:'未授权页',component:Evil}];",
         )
         result = run(CHECK, "--project-root", str(root))
         data = payload(result)
+        check(result.returncode == 1, result.stdout)
+        conflicts = data["classification"]["deterministic_conflicts"]
+        check(len(conflicts) == 1 and conflicts[0]["path"] == "/evil", str(conflicts))
+
+
+def test_demo_fixture_route_is_skipped() -> None:
+    with tempfile.TemporaryDirectory(prefix="spm-pcc-") as name:
+        root = Path(name)
+        write_fixture(root, routes="""export const routes = [
+  { path: '/orders', title: '订单列表', component: Orders, module: '测试' },
+  { path: '/demo-detail', title: '商户详情', component: DetailDemo, module: 'demo' },
+  { path: '*', title: '页面不存在', component: NotFound, menu: false },
+];
+""")
+        demo_dir = root / "output" / "prototype" / "src" / "modules" / "demo"
+        demo_dir.mkdir(parents=True, exist_ok=True)
+        (demo_dir / "DetailDemo.jsx").write_text("export default function DetailDemo() { return null; }\n", encoding="utf-8")
+        result = run(CHECK, "--project-root", str(root))
+        data = payload(result)
         check(result.returncode == 0, result.stdout)
+        check("/demo-detail" in data["source"]["fixture_routes"], str(data["source"]))
         check(data["summary"]["deterministic_conflicts"] == 0, str(data))
-        check(len(data["source"]["fixture_files"]) == 1, str(data["source"]))
-        check("/detail" in data["source"]["fixture_routes"], str(data["source"]))
-        check(data["source"]["excluded_source_prefixes"] == [], str(data["source"]))
 
 
-def test_fatal_inputs_and_module_argument() -> None:
-    with tempfile.TemporaryDirectory(prefix="spm-prototype-consistency-") as name:
+def test_fatal_inputs_and_malformed_workflow() -> None:
+    with tempfile.TemporaryDirectory(prefix="spm-pcc-") as name:
         root = Path(name)
         result = run(CHECK, "--project-root", str(root))
         check(result.returncode == 2, result.stdout + result.stderr)
-        data = payload(result)
-        check(data["exit_reason"] == "fatal_input_error", result.stdout)
+        check(payload(result)["exit_reason"] == "fatal_input_error", result.stdout)
+
+        write_fixture(root, workflow="export const broken = 123;")
+        result = run(CHECK, "--project-root", str(root))
+        check(result.returncode == 2, result.stdout + result.stderr)
+        check(payload(result)["exit_reason"] == "fatal_input_error", result.stdout)
+
         result = run(CHECK, "--project-root", str(root), "--module", "测试")
         check(result.returncode == 2, result.stdout + result.stderr)
         check("unrecognized arguments: --module" in result.stderr, result.stderr)
 
 
-def test_fixture_route_component_reuse_boundary() -> None:
-    """测试 fixture 路由边界：真实路由若复用 fixture 组件则整体跳过对账，非 fixture 组件则正常参与对账。"""
-    with tempfile.TemporaryDirectory(prefix="spm-prototype-fixture-boundary-") as name:
-        root = Path(name)
-        routes = """export const routes = [
-  { path: "/orders", title: "订单列表", component: Orders, module: "测试" },
-  { path: "/biz-demo", title: "业务示范页", component: DetailDemo, module: "业务模块" },
-  { path: "/biz-evil", title: "未授权业务页", component: BizEvil, module: "业务模块" },
-  { path: "*", title: "页面不存在", component: NotFound },
-];
-"""
-        write_fixture(root, routes=routes)
-        demo_dir = root / "output" / "prototype" / "src" / "modules" / "demo"
-        demo_dir.mkdir(parents=True, exist_ok=True)
-        (demo_dir / "DetailDemo.jsx").write_text(
-            "<main data-page=\"商户详情\"><button data-operation=\"编辑\">编辑</button></main>",
-            encoding="utf-8",
-        )
-        biz_dir = root / "output" / "prototype" / "src" / "modules" / "biz"
-        biz_dir.mkdir(parents=True, exist_ok=True)
-        (biz_dir / "BizEvil.jsx").write_text(
-            "<main data-page=\"未授权业务页\"><button data-operation=\"操作\">操作</button></main>",
-            encoding="utf-8",
-        )
-
-        result = run(CHECK, "--project-root", str(root))
-        data = payload(result)
-        # 1. /biz-demo 被识别为 fixture 路由，加入 fixture_routes，整体跳过页面对账（不进入 omissions 或 conflicts）
-        check("/biz-demo" in data["source"]["fixture_routes"], str(data["source"]))
-        omissions = data["classification"]["possible_omissions"]
-        conflicts = data["classification"]["deterministic_conflicts"]
-        check(not any(o.get("path") == "/biz-demo" for o in omissions), str(data))
-        check(not any(c.get("path") == "/biz-demo" for c in conflicts), str(data))
-
-        # 2. /biz-evil 是普通业务路由，正常参与对账：未对账路由计入 possible_omissions，未授权锚点计入 deterministic_conflicts
-        check(any(o["code"] == "route_page_identity_unresolved" and o.get("path") == "/biz-evil" for o in omissions), str(data))
-        check(any(c["code"] == "unknown_explicit_anchor" and c.get("name") == "未授权业务页" for c in conflicts), str(data))
-        check(result.returncode == 1, str(result.returncode))
-
-
 def main() -> int:
     tests = [
-        test_valid_and_stable_output,
-        test_unknown_route_is_deterministic_conflict,
-        test_unknown_explicit_anchors_are_deterministic_conflicts,
-        test_missing_route_and_anchors_are_not_blocking,
-        test_placeholder_route_and_unanchored_button_are_review_items,
-        test_route_title_variation_is_not_a_deterministic_conflict,
-        test_element_route_without_title_is_not_a_deterministic_conflict,
-        test_js_string_html_is_not_an_explicit_anchor,
-        test_self_closing_button_is_a_semantic_review_item,
-        test_compact_route_array_does_not_hide_later_routes,
-        test_excluded_directories_and_hidden_content_are_ignored,
-        test_demo_fixture_is_checked_without_design_conflict,
-        test_fixture_route_component_reuse_boundary,
-        test_fatal_inputs_and_module_argument,
+        test_valid_routes_and_workflow_pass,
+        test_unregistered_route_and_missing_title_are_conflicts,
+        test_unknown_workflow_state_and_operation_are_conflicts,
+        test_workflow_absent_is_allowed_for_simple_prototype,
+        test_compact_routes_and_jsx_props_parse_cleanly,
+        test_demo_fixture_route_is_skipped,
+        test_fatal_inputs_and_malformed_workflow,
     ]
     failures: list[str] = []
     for test in tests:

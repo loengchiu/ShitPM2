@@ -231,17 +231,17 @@ PRD、Prototype 通过 `.workflow/provenance/` 记录各业务模块实际读取
 
 权威输入：目标业务模块的 Design 事实闭包。已有 PRD 可作为页面、字段和动作细节的辅助参考，但不能成为产品事实源。
 
-产物：`output/prototype/` 标准 Vite 源码工程（`src/` 唯一编辑源、`dist/` 可重建构建产物、`原型工具.bat` 用户唯一操作入口）和 `.workflow/provenance/prototype.json`（模块依据）。
+产物：`output/prototype/` 零构建原型工程（`index.html` 多文件 `.jsx` 加载入口、`vendor/` 预打包运行时、`src/` 唯一编辑源、`原型工具.bat` 用户唯一操作入口）和 `.workflow/provenance/prototype.json`（模块依据）。
 
 首次生成责任：
 
 - 覆盖本轮指定的模块、页面、核心任务路径和关键状态；
 - 业务流程、角色权限、核心状态和产品边界与 Design 一致；
-- 原型标题（`index.html` 的 `<title>` 与 `App.jsx` 的 Brand 品牌名）统一设为真实项目名称，不使用「原型系统」「项目名称」等默认占位；
+- 原型标题（`src/project.config.js` 的 `name`，自动同步到 `document.title` 与壳层 Brand）统一设为真实项目名称，不使用「原型系统」「项目名称」等默认占位；
 - 原型界面文案必须面向真实业务用户，严禁出现面向研发的规则说明、计算公式、触发时机、系统处理机制、实现口径或解释性括号；不可见规格若需标注，由 `spm-prototype-mark` 承载；
-- 使用标准 Vite + React 18 + Ant Design 6 源码工程；`src/` 是唯一编辑源，`dist/` 只由 `npm run build` 生成，不直接修改 dist；
-- 正式交付前运行 `npm ci` + `npm run build`，分别用开发预览与构建预览检查渲染、交互可达性、关键状态和资源加载；
-- 用户通过双击 `原型工具.bat` 完成本地预览、构建、重建；已配置 Cloudflare 时经确认后上传，不需要输入命令；
+- 采用零构建 React 18 + Ant Design 6 原生默认主题模板；`src/` 是唯一编辑源，`vendor/` 禁止手动修改；
+- 正式交付前运行 `prototype-consistency-check.py`，并用真实浏览器检查全部路由、角色、四种“数据状态”及 `devcheck.js` 零 warn；
+- 用户通过双击 `原型工具.bat` 完成本地预览（1）与上传 Cloudflare Pages（2），不需要安装 `node_modules` 或输入构建命令；
 - 发现必须改变业务行为才能完成原型时返回 Design，不在页面中静默发明规则；
 - 成功后用 `design-set.py record-inputs` 记录该模块实际读取的 Design 文件依据。
 
@@ -277,8 +277,12 @@ Prototype Mark 收集的高影响反馈按 `$BUNDLE/templates/prototype-feedback
 
 `spm-prototype-mark` 复制原型源码工程到 `output/prototypemark/`（排除 `node_modules/` 与旧 `dist/`），在副本 `src/` 中注入不可见规格标注并重新构建，原始原型不变。
 
-- 只标注原型无法直接展示且影响研发实现或测试判断的字段规则、权限、状态、异常、数据口径和验收判断；
-- 已可见的字段、按钮和布局不重复标注；
+- 只标注原型无法直接展示且影响研发实现或测试判断的内容，按内容性质分五类：口径、权限、流转、校验、结果；
+- 一个控件的内容一次写全，内容有两类及以上时浮窗按类别出 tab，只有一类直接列出；
+- 角标挂在具体控件上，不挂整张 Card、Table、Form，角标上显示的就是 data-pm-mark 的值；页面级规则（流程、状态流转）只进右下角“本页 N 条备注”面板，不出角标；标注数量不设上限，不按区块聚合或按版面压缩；
+- 备注文字只写在副本根目录的 `notes.md`，用户可直接手改，保存后原型刷新即见；读不懂的行会在面板上提示，不静默丢内容；
+- `notes.md` 由 `scripts/python/prototype-mark-notes.py` 从 Design 的字段表、操作表、`页面展示行为` 行与 `导出模板` 节机械抽取，再人工补「设计有、源码没挂」「源码标了、设计没写」「抽取后无内容」三类缺口；不从零手写，也不把脚本已过滤的噪音写回去；
+- 每条内容必须能直接转成测试断言；已可见的字段、按钮、布局、通用交互常识和同义反复的"验收判断"段不标注；
 - 页面完成判据是只打开带标注原型、不打开 PRD，也能完成实现和验收判断；
 - Design 是事实源；PRD 可选参与单条标注，但不得与 Design 混合，冲突时停止；
 - 不修改原始 Prototype；不回写 Design 或 PRD；不自动执行；进入测试的页面需在交付前完成 Mark；高影响反馈通过结构化输出约定供 Fix 使用；
@@ -307,8 +311,7 @@ Prototype Mark 收集的高影响反馈按 `$BUNDLE/templates/prototype-feedback
 | `design-set.py check-inputs` | 检查下游模块是否 current / affected / incomplete；下游产物存在但无依据记录时报告 incomplete（provenance_missing），不静默当作无影响 |
 | `prd-consistency-check.py` | PRD 与 Design 确定性对比，输出 `deterministic_conflict` / `possible_omission` / `needs_semantic_judgment` 三分类；主路径只消费 verified `design-index`，零静默回退；`--legacy` 仅在显式传参时调用旧版兼容诊断；`--allow-no-prd` 支持 Prototype-only 项目；`--module` 按模块运行 |
 | `prd-style-lint.py` | PRD 风格检查（坏味道、流水账、模糊表述、句长超限等） |
-| `prototype-source-check.py` | Prototype 源码工程确定性检查（src/dist/package/BAT/README 契约，通过返回 0，失败返回 1，不自动修复） |
-| `prototype-consistency-check.py` | Prototype 与 Design 全量确定性对比；模块级结论由 Prototype Review 结合 Design 分模块判断 |
+| `prototype-consistency-check.py` | Prototype 与 Design 确定性对比（校验 `routes.jsx` 与 `workflow.js` 是否落在 Design 授权集合内） |
 | `stage-prep.py` | 旧版兼容：仅用于 `--legacy` 显式传参时的旧版兼容诊断薄适配器，ShitPM 主流程零依赖零静默调用 |
 | `shitpm-host.py install/verify/remove` | 安装、验证、卸载宿主映射 |
 

@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Prototype 与 Design 的分层事实一致性检查。
+"""Prototype 与 Design 的确定性一致性检查。
 
-脚本只裁决低误报、可稳定抽取的事实：显式 data-* 锚点和路由注册表。
-业务语义、动态渲染、权限、流程和主观视觉质量必须由后续审查完成。
+在零构建 + 共享组件自动输出 DOM 锚点架构下，静态脚本只做低误报的确定性比对：
+校验 `routes.jsx` 路由页面与 `workflow.js` 状态/动作是否全部落在已验证 Design Index 授权集合内。
 """
 
 from __future__ import annotations
 
 import argparse
-import html.parser
 import json
 import re
 import sys
@@ -18,18 +17,9 @@ from typing import Any
 from shared_md import load_sibling
 
 
-
-EXCLUDED_DIRS = {"dist", "node_modules", "prototype-p0"}
-# 模板工程自带的受检 fixture 目录（依据 D-4 A 决策）：
-# 样张代码演示视觉规范与锚点层级，接受语法/结构与共享层检查，但不参与用户项目的业务 Design 事实对账。
+EXCLUDED_DIRS = {".pages-upload", "dist", "node_modules", "prototype-p0", "vendor"}
 FIXTURE_SOURCE_PREFIXES = ("modules/demo/",)
-EXCLUDED_SOURCE_PREFIXES: tuple[str, ...] = ()
-ENTITY_TYPES = ("page", "block", "field", "operation", "state")
-CLASSIFICATION_TYPES = (
-    "deterministic_conflicts",
-    "possible_omissions",
-    "needs_semantic_judgment",
-)
+CLASSIFICATION_TYPES = ("deterministic_conflicts",)
 
 
 def _empty_classification() -> dict[str, list[dict[str, Any]]]:
@@ -60,283 +50,353 @@ def _item(
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     value: dict[str, Any] = {"code": code, "message": message}
-    for key, item in (("entity_type", entity_type), ("name", name), ("source", source), ("path", path)):
-        if item is not None:
-            value[key] = item
+    for key, entry in (("entity_type", entity_type), ("name", name), ("source", source), ("path", path)):
+        if entry is not None:
+            value[key] = entry
     if extra:
         value.update(extra)
     return value
 
 
-class AnchorParser(html.parser.HTMLParser):
-    def __init__(self) -> None:
-        super().__init__()
-        self.anchors: dict[str, list[dict[str, Any]]] = {key: [] for key in ENTITY_TYPES}
-        self.buttons: list[dict[str, Any]] = []
-        self.hidden = 0
-        self._button_stack: list[dict[str, Any]] = []
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        values = {key: value for key, value in attrs if value}
-        if tag in {"script", "style", "template"}:
-            self.hidden += 1
-        if self.hidden:
-            return
-        for key, entity_type in (
-            ("data-page", "page"),
-            ("data-block", "block"),
-            ("data-section", "block"),
-            ("data-field", "field"),
-            ("data-operation", "operation"),
-            ("data-state", "state"),
-        ):
-            if values.get(key):
-                self.anchors[entity_type].append({"name": values[key].strip(), "attribute": key})
-        if tag == "button":
-            self._button_stack.append({"operation": values.get("data-operation"), "text": []})
-
-    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if self.hidden or tag != "button":
-            return
-        values = {key: value for key, value in attrs if value}
-        if not values.get("data-operation"):
-            self.buttons.append({"text": values.get("aria-label") or values.get("title") or "未命名按钮"})
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag == "button" and self._button_stack and not self.hidden:
-            button = self._button_stack.pop()
-            if not button["operation"]:
-                self.buttons.append({"text": " ".join(button["text"]).strip()})
-        if tag in {"script", "style", "template"} and self.hidden:
-            self.hidden -= 1
-
-    def handle_data(self, data: str) -> None:
-        if self.hidden:
-            return
-        for button in self._button_stack:
-            button["text"].append(data)
-
-
-def _record_anchor(anchors: dict[str, list[dict[str, Any]]], entity_type: str, name: str, source: str) -> None:
-    if name:
-        anchors[entity_type].append({"name": name.strip(), "attribute": f"data-{entity_type}", "source": source})
-
-
-def _strip_js_strings_and_comments(text: str) -> str:
-    """保留 JSX 标签及其属性，移除 JS 字符串、模板字面量和注释。
-
-    Prototype 锚点只从真实 JSX/HTML 标签属性中提取。字符串中的 HTML
-    模板不能作为事实锚点，否则示例文案或隐藏内容会制造确定性冲突。
-    """
+def _strip_js_comments(text: str) -> str:
     output: list[str] = []
     state = "normal"
-    in_tag = False
     escaped = False
-    index = 0
-    while index < len(text):
-        char = text[index]
-        next_char = text[index + 1] if index + 1 < len(text) else ""
+    idx = 0
+    length = len(text)
+    while idx < length:
+        ch = text[idx]
+        nxt = text[idx + 1] if idx + 1 < length else ""
         if state == "line_comment":
-            output.append("\n" if char == "\n" else " " )
-            if char == "\n":
-                state = "normal"
-            index += 1
-            continue
-        if state == "block_comment":
-            output.append("\n" if char == "\n" else " " )
-            if char == "*" and next_char == "/":
-                output.append(" " )
-                index += 2
-                state = "normal"
-                continue
-            index += 1
-            continue
-        if state in {"single_quote", "double_quote", "template"}:
-            if escaped:
-                output.append("\n" if char == "\n" else " " )
-                escaped = False
-            elif char == "\\":
-                output.append(" " )
-                escaped = True
-            elif (state == "single_quote" and char == "'") or (state == "double_quote" and char == '"') or (state == "template" and char == "`"):
-                output.append(" " )
+            if ch == "\n":
+                output.append("\n")
                 state = "normal"
             else:
-                output.append("\n" if char == "\n" else " " )
-            index += 1
+                output.append(" ")
+            idx += 1
             continue
-        if char == "/" and next_char == "/":
+        if state == "block_comment":
+            if ch == "*" and nxt == "/":
+                output.extend([" ", " "])
+                idx += 2
+                state = "normal"
+                continue
+            output.append("\n" if ch == "\n" else " ")
+            idx += 1
+            continue
+        if state in {"single", "double", "template"}:
+            output.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif (state == "single" and ch == "'") or (state == "double" and ch == '"') or (state == "template" and ch == "`"):
+                state = "normal"
+            idx += 1
+            continue
+        if ch == "/" and nxt == "/":
             output.extend([" ", " "])
             state = "line_comment"
-            index += 2
+            idx += 2
             continue
-        if char == "/" and next_char == "*":
+        if ch == "/" and nxt == "*":
             output.extend([" ", " "])
             state = "block_comment"
-            index += 2
+            idx += 2
             continue
-        if char == "<" and re.match(r"/?[A-Za-z]", text[index + 1:]):
-            in_tag = True
-            output.append(char)
-            index += 1
-            continue
-        if char == ">" and in_tag:
-            in_tag = False
-            output.append(char)
-            index += 1
-            continue
-        if char in {"'", '"', "`"} and not in_tag:
-            state = {"'": "single_quote", '"': "double_quote", "`": "template"}[char]
-            output.append(" ")
-            index += 1
-            continue
-        output.append(char)
-        index += 1
+        if ch == "'":
+            state = "single"
+        elif ch == '"':
+            state = "double"
+        elif ch == "`":
+            state = "template"
+        output.append(ch)
+        idx += 1
     return "".join(output)
 
 
-def _attribute_value(attributes: str, name: str) -> str | None:
-    match = re.search(rf"\b{re.escape(name)}\s*=\s*(['\"])(.*?)\1", attributes, flags=re.S)
-    return match.group(2).strip() if match else None
+class _JsParser:
+    def __init__(self, text: str, start_pos: int = 0) -> None:
+        self.text = text
+        self.pos = start_pos
+        self.length = len(text)
 
+    def skip_ws(self) -> None:
+        while self.pos < self.length and self.text[self.pos].isspace():
+            self.pos += 1
 
-def _iter_object_blocks(text: str) -> list[str]:
-    blocks: list[str] = []
-    stack: list[int] = []
-    state = "normal"
-    escaped = False
-    index = 0
-    while index < len(text):
-        char = text[index]
-        next_char = text[index + 1] if index + 1 < len(text) else ""
-        if state == "line_comment":
-            if char == "\n":
-                state = "normal"
-            index += 1
-            continue
-        if state == "block_comment":
-            if char == "*" and next_char == "/":
-                state = "normal"
-                index += 2
+    def peek(self) -> str:
+        return self.text[self.pos] if self.pos < self.length else ""
+
+    def parse_string(self) -> str:
+        quote = self.text[self.pos]
+        self.pos += 1
+        chars: list[str] = []
+        while self.pos < self.length:
+            ch = self.text[self.pos]
+            self.pos += 1
+            if ch == "\\" and self.pos < self.length:
+                esc = self.text[self.pos]
+                self.pos += 1
+                escape_map = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", "'": "'", '"': '"', "`": "`"}
+                chars.append(escape_map.get(esc, esc))
                 continue
-            index += 1
-            continue
-        if state in {"single_quote", "double_quote", "template"}:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif (state == "single_quote" and char == "'") or (state == "double_quote" and char == '"') or (state == "template" and char == "`"):
-                state = "normal"
-            index += 1
-            continue
-        if char == "/" and next_char == "/":
-            state = "line_comment"
-            index += 2
-            continue
-        if char == "/" and next_char == "*":
-            state = "block_comment"
-            index += 2
-            continue
-        if char in {"'", '"', "`"}:
-            state = {"'": "single_quote", '"': "double_quote", "`": "template"}[char]
-        elif char == "{":
-            stack.append(index)
-        elif char == "}" and stack:
-            start = stack.pop()
-            blocks.append(text[start:index + 1])
-        index += 1
-    return blocks
+            if ch == quote:
+                return "".join(chars)
+            chars.append(ch)
+        raise ValueError("JS 字符串字面量未闭合")
+
+    def parse_ident(self) -> str:
+        start = self.pos
+        while self.pos < self.length and (self.text[self.pos].isalnum() or self.text[self.pos] in "_$"):
+            self.pos += 1
+        return self.text[start:self.pos]
+
+    def skip_jsx(self) -> tuple[str, str]:
+        self.pos += 1  # skip '<'
+        start = self.pos
+        while self.pos < self.length and (self.text[self.pos].isalnum() or self.text[self.pos] in "_$."):
+            self.pos += 1
+        tag_name = self.text[start:self.pos] or "JSX"
+        tag_depth = 1
+        brace_depth = 0
+        in_attr = True
+        while self.pos < self.length and tag_depth > 0:
+            ch = self.text[self.pos]
+            if ch in {"'", '"', "`"}:
+                self.parse_string()
+                continue
+            if ch == "{":
+                brace_depth += 1
+                self.pos += 1
+                continue
+            if ch == "}" and brace_depth > 0:
+                brace_depth -= 1
+                self.pos += 1
+                continue
+            if brace_depth == 0:
+                if in_attr and ch == "/" and self.pos + 1 < self.length and self.text[self.pos + 1] == ">":
+                    tag_depth -= 1
+                    self.pos += 2
+                    in_attr = False
+                    continue
+                if in_attr and ch == ">":
+                    in_attr = False
+                    self.pos += 1
+                    continue
+                if not in_attr and ch == "<":
+                    if self.pos + 1 < self.length and self.text[self.pos + 1] == "/":
+                        tag_depth -= 1
+                        close_end = self.text.find(">", self.pos + 2)
+                        self.pos = (close_end + 1) if close_end != -1 else self.length
+                        continue
+                    if self.pos + 1 < self.length and (self.text[self.pos + 1].isalpha() or self.text[self.pos + 1] in "_$"):
+                        tag_depth += 1
+                        in_attr = True
+                        self.pos += 1
+                        continue
+            self.pos += 1
+        return ("jsx", tag_name)
+
+    def skip_to_delim(self, delims: str) -> None:
+        paren = 0
+        brace = 0
+        bracket = 0
+        while self.pos < self.length:
+            ch = self.text[self.pos]
+            if ch in {"'", '"', "`"}:
+                self.parse_string()
+                continue
+            if ch == "(":
+                paren += 1
+            elif ch == ")" and paren > 0:
+                paren -= 1
+            elif ch == "{":
+                brace += 1
+            elif ch == "}" and brace > 0:
+                brace -= 1
+            elif ch == "[":
+                bracket += 1
+            elif ch == "]" and bracket > 0:
+                bracket -= 1
+            elif paren == 0 and brace == 0 and bracket == 0 and ch in delims:
+                return
+            self.pos += 1
+
+    def parse_value(self) -> Any:
+        self.skip_ws()
+        ch = self.peek()
+        if not ch:
+            raise ValueError("JS 字面量意外结束")
+        if ch == "{":
+            return self.parse_object()
+        if ch == "[":
+            return self.parse_array()
+        if ch in {"'", '"', "`"}:
+            return self.parse_string()
+        if ch == "<" and self.pos + 1 < self.length and (self.text[self.pos + 1].isalpha() or self.text[self.pos + 1] in "_$"):
+            return self.skip_jsx()
+        if ch.isalpha() or ch in "_$":
+            ident = self.parse_ident()
+            if ident == "true":
+                return True
+            if ident == "false":
+                return False
+            if ident in {"null", "undefined"}:
+                return None
+            return ("ident", ident)
+        if ch.isdigit() or (ch == "-" and self.pos + 1 < self.length and self.text[self.pos + 1].isdigit()):
+            start = self.pos
+            if ch == "-":
+                self.pos += 1
+            while self.pos < self.length and (self.text[self.pos].isdigit() or self.text[self.pos] == "."):
+                self.pos += 1
+            raw = self.text[start:self.pos]
+            return float(raw) if "." in raw else int(raw)
+        self.skip_to_delim(",}]")
+        return None
+
+    def parse_object(self) -> dict[str, Any]:
+        if self.peek() != "{":
+            raise ValueError("期望 '{'")
+        self.pos += 1
+        result: dict[str, Any] = {}
+        while self.pos < self.length:
+            self.skip_ws()
+            ch = self.peek()
+            if ch == "}":
+                self.pos += 1
+                return result
+            if ch == ",":
+                self.pos += 1
+                continue
+            if self.text.startswith("...", self.pos):
+                self.skip_to_delim(",}")
+                continue
+            if ch in {"'", '"', "`"}:
+                key = self.parse_string()
+            elif ch == "[":
+                self.skip_to_delim(":")
+                if self.peek() == ":":
+                    self.pos += 1
+                self.skip_to_delim(",}")
+                continue
+            elif ch.isalpha() or ch in "_$":
+                key = self.parse_ident()
+            else:
+                raise ValueError(f"无法解析对象键名，位置 {self.pos}")
+            self.skip_ws()
+            if self.peek() != ":":
+                self.skip_to_delim(",}")
+                continue
+            self.pos += 1
+            value = self.parse_value()
+            self.skip_ws()
+            if self.peek() not in {",", "}"}:
+                self.skip_to_delim(",}")
+                value = None
+            result[key] = value
+        raise ValueError("对象字面量缺少闭合 '}'")
+
+    def parse_array(self) -> list[Any]:
+        if self.peek() != "[":
+            raise ValueError("期望 '['")
+        self.pos += 1
+        items: list[Any] = []
+        while self.pos < self.length:
+            self.skip_ws()
+            ch = self.peek()
+            if ch == "]":
+                self.pos += 1
+                return items
+            if ch == ",":
+                self.pos += 1
+                continue
+            value = self.parse_value()
+            self.skip_ws()
+            if self.peek() not in {",", "]"}:
+                self.skip_to_delim(",]")
+                value = None
+            items.append(value)
+        raise ValueError("数组字面量缺少闭合 ']'")
 
 
-def _scan_source(root: Path, source_root: Path | None = None) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]], list[str]]:
-    anchors: dict[str, list[dict[str, Any]]] = {key: [] for key in ENTITY_TYPES}
-    buttons: list[dict[str, Any]] = []
-    files: list[str] = []
-    if source_root is None:
-        source_root = root / "output" / "prototype" / "src"
-    if not source_root.is_dir():
-        raise FileNotFoundError(f"Prototype 源码目录不存在: {source_root}")
-    source_paths = [
-        path for path in sorted(source_root.rglob("*"))
-        if path.is_file()
-        and path.suffix.lower() in {".html", ".js", ".jsx", ".mjs", ".ts", ".tsx"}
-        and not any(part in EXCLUDED_DIRS for part in path.parts)
-        and not (EXCLUDED_SOURCE_PREFIXES and path.relative_to(source_root).as_posix().startswith(EXCLUDED_SOURCE_PREFIXES))
-    ]
-    if not source_paths:
-        raise FileNotFoundError("Prototype 源码目录中没有可检查的源码文件")
-    for path in source_paths:
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+def _find_fixture_files(proto_src: Path, root: Path) -> list[str]:
+    if not proto_src.is_dir():
+        raise FileNotFoundError(f"Prototype 源码目录不存在: {proto_src}")
+    fixtures: list[str] = []
+    for path in sorted(proto_src.rglob("*")):
+        if not path.is_file() or path.suffix.lower() not in {".js", ".jsx", ".ts", ".tsx"}:
             continue
-        relative = path.relative_to(root).as_posix()
-        files.append(relative)
-        if path.suffix.lower() == ".html":
-            parser = AnchorParser()
-            parser.feed(text)
-            for entity_type, values in parser.anchors.items():
-                for value in values:
-                    value["source"] = relative
-                    anchors[entity_type].append(value)
-            buttons.extend({**button, "source": relative} for button in parser.buttons)
+        if any(part in EXCLUDED_DIRS for part in path.parts):
             continue
-        clean = _strip_js_strings_and_comments(text)
-        for attribute, entity_type in (
-            ("data-page", "page"),
-            ("data-block", "block"),
-            ("data-section", "block"),
-            ("data-field", "field"),
-            ("data-operation", "operation"),
-            ("data-state", "state"),
-        ):
-            pattern = rf"{re.escape(attribute)}\s*=\s*['\"]([^'\"]+)['\"]"
-            for match in re.finditer(pattern, clean):
-                _record_anchor(anchors, entity_type, match.group(1), relative)
-        for match in re.finditer(r"<button\b([^>]*?)/>", clean, flags=re.S | re.I):
-            attributes = match.group(1)
-            if not re.search(r"\bdata-operation\s*=", attributes):
-                buttons.append({"text": _attribute_value(attributes, "aria-label") or _attribute_value(attributes, "title") or "未命名按钮", "source": relative})
-        for match in re.finditer(r"<button\b([^>]*)>(.*?)</button\s*>", clean, flags=re.S | re.I):
-            attributes, body = match.groups()
-            if not re.search(r"data-operation\s*=", attributes):
-                text_value = re.sub(r"<[^>]+>", " ", body)
-                buttons.append({"text": re.sub(r"\s+", " ", text_value).strip(), "source": relative})
-    if not files:
-        raise FileNotFoundError("Prototype 源码文件均不可读")
-    return anchors, buttons, files
+        rel_src = path.relative_to(proto_src).as_posix()
+        if rel_src.startswith(FIXTURE_SOURCE_PREFIXES):
+            rel_root = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
+            fixtures.append(rel_root)
+    return fixtures
 
 
 def _parse_routes(path: Path, root: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         raise FileNotFoundError(f"路由注册表不存在: {path}")
     try:
-        text = path.read_text(encoding="utf-8")
+        raw_text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise ValueError(f"路由注册表无法读取: {path}: {exc}") from exc
+    clean = _strip_js_comments(raw_text)
+    match = re.search(r"\broutes\s*=\s*\[", clean) or re.search(r"\bexport\s+default\s*\[", clean)
+    if not match:
+        raise ValueError(f"路由注册表未发现 routes 数组定义: {path}")
+    parser = _JsParser(clean, match.end() - 1)
+    raw_items = parser.parse_array()
+    source_rel = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
     routes: list[dict[str, Any]] = []
-    for block in _iter_object_blocks(text):
-        match = re.search(r"\bpath\s*:\s*(['\"])(.*?)\1", block, flags=re.S)
-        if not match:
+    for entry in raw_items:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
             continue
-        def field(name: str) -> str | None:
-            found = re.search(rf"\b{name}\s*:\s*(['\"])(.*?)\1", block, flags=re.S)
-            return found.group(2).strip() if found else None
-
-        component = re.search(r"\bcomponent\s*:\s*([A-Za-z_$][\w$]*)", block)
-        element = re.search(r"\belement\s*:\s*<([A-Za-z_$][\w$]*)\b", block)
+        comp = entry.get("component")
+        elem = entry.get("element")
+        component_name: str | None = None
+        if isinstance(comp, tuple) and len(comp) == 2 and comp[0] == "ident":
+            component_name = comp[1]
+        elif isinstance(comp, str):
+            component_name = comp
+        elif isinstance(elem, tuple) and len(elem) == 2 and elem[0] == "jsx":
+            component_name = elem[1]
+        title_val = entry.get("title")
+        module_val = entry.get("module")
+        placeholder_val = entry.get("placeholder")
         routes.append({
-            "path": match.group(2).strip(),
-            "title": field("title"),
-            "module": field("module"),
-            "component": component.group(1) if component else (element.group(1) if element else None),
-            "placeholder": field("placeholder"),
-            "source": path.relative_to(root).as_posix(),
+            "path": entry["path"].strip(),
+            "title": title_val.strip() if isinstance(title_val, str) else None,
+            "module": module_val.strip() if isinstance(module_val, str) else None,
+            "pinned": bool(entry.get("pinned") is True),
+            "component": component_name,
+            "placeholder": placeholder_val.strip() if isinstance(placeholder_val, str) else None,
+            "source": source_rel,
         })
     if not routes:
         raise ValueError(f"路由注册表未发现 path 登记项: {path}")
     return routes
+
+
+def _parse_workflows(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        raw_text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"状态机定义无法读取: {path}: {exc}") from exc
+    clean = _strip_js_comments(raw_text)
+    match = re.search(r"\bworkflows\s*=\s*\{", clean) or re.search(r"\bexport\s+default\s*\{", clean)
+    if not match:
+        raise ValueError(f"状态机定义未发现 workflows 对象: {path}")
+    parser = _JsParser(clean, match.end() - 1)
+    parsed = parser.parse_object()
+    if not isinstance(parsed, dict):
+        raise ValueError(f"状态机定义格式非法: {path}")
+    return parsed
 
 
 def _load_verified_index(root: Path) -> tuple[dict[str, Any] | None, str | None, bool]:
@@ -346,47 +406,58 @@ def _load_verified_index(root: Path) -> tuple[dict[str, Any] | None, str | None,
     return load_sibling("design-index.py", "design_index_for_proto").load_verified_index(root)
 
 
-def _names(index: dict[str, Any], entity_type: str) -> list[str]:
-    key = f"{entity_type}s"
-    return sorted({
+def _expected_sets(index: dict[str, Any]) -> dict[str, set[str]]:
+    pages = {
         str(item.get("name", "")).strip()
-        for item in index.get(key, [])
+        for item in index.get("pages", [])
         if isinstance(item, dict) and str(item.get("name", "")).strip()
-    })
-
-
-def _unique_anchors(anchors: dict[str, list[dict[str, Any]]]) -> dict[str, dict[str, list[dict[str, Any]]]]:
-    result: dict[str, dict[str, list[dict[str, Any]]]] = {}
-    for entity_type, values in anchors.items():
-        result[entity_type] = {}
-        for value in values:
-            result[entity_type].setdefault(value["name"], []).append(value)
-    return result
+    }
+    states = {
+        str(item.get("name", "")).strip()
+        for item in index.get("states", [])
+        if isinstance(item, dict) and str(item.get("name", "")).strip()
+    }
+    operations = {
+        str(item.get("name", "")).strip()
+        for item in index.get("operations", [])
+        if isinstance(item, dict) and str(item.get("name", "")).strip()
+    }
+    for machine in index.get("state_machines", []):
+        if not isinstance(machine, dict):
+            continue
+        for state in machine.get("states", []):
+            if isinstance(state, dict) and str(state.get("name", "")).strip():
+                states.add(str(state.get("name", "")).strip())
+        for trans in machine.get("transitions", []):
+            if not isinstance(trans, dict):
+                continue
+            trigger = str(trans.get("trigger", "")).strip()
+            if trigger and trigger not in {"—", "-", "无"}:
+                operations.add(trigger)
+    return {"page": pages, "state": states, "operation": operations}
 
 
 def _is_fixture_route(route: dict[str, Any], fixture_files: list[str]) -> bool:
     component = route.get("component")
     if not component:
         return False
-    return any(Path(f).stem.lower() == component.lower() for f in fixture_files)
-
-
-def _component_exists(component: str | None, scanned_files: list[str]) -> bool:
-    if not component:
-        return False
-    return any(Path(source).stem.lower() == component.lower() for source in scanned_files)
+    return any(Path(item).stem.lower() == component.lower() for item in fixture_files)
 
 
 def _run(root: Path, prototype_src: Path | None = None, design_manifest: Path | None = None) -> tuple[dict[str, Any], int]:
     proto_src = (prototype_src or (root / "output" / "prototype" / "src")).resolve()
     manifest_path = (design_manifest or (root / "output" / "design" / "设计集清单.json")).resolve()
-    source = {
+    routes_path = proto_src / "routes.jsx"
+    workflow_path = proto_src / "workflow.js"
+    workflow_rel = workflow_path.relative_to(root).as_posix() if workflow_path.is_relative_to(root) else str(workflow_path)
+    source: dict[str, Any] = {
         "design_manifest": manifest_path.relative_to(root).as_posix() if manifest_path.is_relative_to(root) else str(manifest_path),
         "design_index": ".workflow/runtime/context/design/index/design-index.json",
-        "prototype_source": proto_src.relative_to(root).as_posix() + "/**/*.{html,js,jsx,mjs,ts,tsx}",
-        "routes": (proto_src / "routes.jsx").relative_to(root).as_posix() if (proto_src / "routes.jsx").is_relative_to(root) else str(proto_src / "routes.jsx"),
+        "prototype_source": proto_src.relative_to(root).as_posix() if proto_src.is_relative_to(root) else str(proto_src),
+        "routes": routes_path.relative_to(root).as_posix() if routes_path.is_relative_to(root) else str(routes_path),
+        "workflow": workflow_rel if workflow_path.is_file() else None,
+        "workflow_present": workflow_path.is_file(),
         "excluded_dirs": sorted(EXCLUDED_DIRS),
-        "excluded_source_prefixes": sorted(EXCLUDED_SOURCE_PREFIXES),
         "fixture_source_prefixes": sorted(FIXTURE_SOURCE_PREFIXES),
     }
     if not manifest_path.is_file():
@@ -406,123 +477,118 @@ def _run(root: Path, prototype_src: Path | None = None, design_manifest: Path | 
         _fatal(index_error or "Design Index 无法验证", source)
         return {}, 2
     source["design_index_from_file"] = index_from_file
+
     try:
-        anchors, buttons, scanned_files = _scan_source(root, proto_src)
-        routes = _parse_routes(proto_src / "routes.jsx", root)
+        fixture_files = _find_fixture_files(proto_src, root)
+        routes = _parse_routes(routes_path, root)
+        workflows = _parse_workflows(workflow_path)
     except (OSError, UnicodeDecodeError, ValueError, FileNotFoundError) as exc:
         _fatal(str(exc), source)
         return {}, 2
 
-    fixture_files = [
-        f for f in scanned_files
-        if any(f.startswith(p) or f"/{p}" in f for p in FIXTURE_SOURCE_PREFIXES)
-    ]
-    source["fixture_files"] = sorted(fixture_files)
-
-    business_anchors = {
-        entity_type: [item for item in values if item.get("source") not in fixture_files]
-        for entity_type, values in anchors.items()
-    }
+    source["fixture_files"] = fixture_files
+    expected = _expected_sets(index)
     classification = _empty_classification()
-    indexed = _unique_anchors(business_anchors)
-    expected = {entity_type: _names(index, entity_type) for entity_type in ENTITY_TYPES}
-    expected_sets = {entity_type: set(names) for entity_type, names in expected.items()}
+    fixture_routes: list[str] = []
+    shell_home_routes: list[str] = []
 
-    matched_pages: set[str] = set()
-    unresolved_routes: list[dict[str, Any]] = []
-    fixture_routes: list[dict[str, Any]] = []
     for route in routes:
         if route["path"] == "*":
             continue
         if _is_fixture_route(route, fixture_files):
-            fixture_routes.append(route)
+            fixture_routes.append(route["path"])
             continue
         title = route.get("title")
-        if title in expected_sets["page"]:
-            matched_pages.add(title)
-        elif _component_exists(route.get("component"), scanned_files) or not title:
-            unresolved_routes.append(route)
-            classification["possible_omissions"].append(_item(
-                "route_page_identity_unresolved",
-                f"路由“{title or route['path']}”未能仅凭登记项与 Design 页面精确对账，需结合组件和运行时判断",
-                entity_type="page", name=title or route["path"], source=route["source"], path=route["path"],
-                extra={"module": route.get("module"), "component": route.get("component")},
-            ))
-        else:
+        if (
+            route["path"] == "/"
+            and title == "首页"
+            and route.get("pinned") is True
+            and route.get("module") is None
+            and "首页" not in expected["page"]
+        ):
+            shell_home_routes.append(route["path"])
+            continue
+        if not title or title not in expected["page"]:
             classification["deterministic_conflicts"].append(_item(
                 "unregistered_route",
-                f"路由“{title or route['path']}”未登记在 Design 页面索引中，且没有可确认的源码组件",
-                entity_type="page", name=title or route["path"], source=route["source"], path=route["path"],
+                f"路由“{title or route['path']}”未登记在 Design 页面索引中",
+                entity_type="page",
+                name=title or route["path"],
+                source=route["source"],
+                path=route["path"],
                 extra={"module": route.get("module"), "component": route.get("component")},
             ))
-        if title in expected_sets["page"] and (route.get("component") == "Placeholder" or route.get("placeholder")):
-            classification["possible_omissions"].append(_item(
-                "placeholder_route",
-                f"页面“{title}”有路由登记，但组件明确为占位实现，需逐项核对 Design 承接程度",
-                entity_type="page", name=title, source=route["source"], path=route["path"],
-            ))
 
-    unmatched_pages = [page_name for page_name in expected["page"] if page_name not in matched_pages]
-    for page_name in unmatched_pages[len(unresolved_routes):]:
-            classification["possible_omissions"].append(_item(
-                "design_page_without_route",
-                f"Design 页面“{page_name}”未找到可确认的真实路由登记",
-                entity_type="page", name=page_name, source="Design Index",
-            ))
-
-    for entity_type in ENTITY_TYPES:
-        for anchor_name, values in indexed[entity_type].items():
-            if anchor_name not in expected_sets[entity_type]:
-                classification["deterministic_conflicts"].append(_item(
-                    "unknown_explicit_anchor",
-                    f"显式 {entity_type} 锚点“{anchor_name}”不在 Design Index 中",
-                    entity_type=entity_type, name=anchor_name, source=values[0].get("source"),
-                    extra={"attribute": values[0].get("attribute")},
-                ))
-
-    for entity_type in ENTITY_TYPES:
-        for name in expected[entity_type]:
-            if name in indexed[entity_type]:
+    if workflows is not None:
+        for flow_key, flow_def in workflows.items():
+            if not isinstance(flow_def, dict):
                 continue
-            if entity_type == "state":
-                classification["needs_semantic_judgment"].append(_item(
-                    "state_without_explicit_anchor",
-                    f"Design 状态“{name}”未发现稳定 data-state 锚点，可能由运行时状态或组合表达承接",
-                    entity_type=entity_type, name=name, source="Design Index",
-                ))
-            else:
-                classification["possible_omissions"].append(_item(
-                    "entity_without_explicit_anchor",
-                    f"Design {entity_type}“{name}”未发现稳定显式事实锚点，需结合源码和运行时逐项判断",
-                    entity_type=entity_type, name=name, source="Design Index",
-                ))
+            states_map = flow_def.get("states")
+            if states_map is None:
+                states_map = {}
+            if not isinstance(states_map, dict):
+                _fatal(f"workflow.js 中流程“{flow_key}”的 states 必须是对象", source)
+                return {}, 2
+            defined_state_keys = set(states_map.keys())
+            for state_key, state_spec in states_map.items():
+                raw_label = state_spec.get("label") if isinstance(state_spec, dict) else None
+                state_name = str(raw_label if isinstance(raw_label, str) and raw_label.strip() else state_key).strip()
+                if state_name and state_name not in expected["state"]:
+                    classification["deterministic_conflicts"].append(_item(
+                        "unknown_workflow_state",
+                        f"workflow.js 状态“{state_name}”不在 Design Index 中",
+                        entity_type="state",
+                        name=state_name,
+                        source=workflow_rel,
+                        extra={"flow": flow_key, "state_key": state_key},
+                    ))
+            actions_list = flow_def.get("actions") or []
+            if not isinstance(actions_list, list):
+                _fatal(f"workflow.js 中流程“{flow_key}”的 actions 必须是数组", source)
+                return {}, 2
+            for action in actions_list:
+                if not isinstance(action, dict):
+                    continue
+                raw_op = action.get("operation")
+                raw_label = action.get("label")
+                raw_key = action.get("key")
+                op_name = ""
+                for candidate in (raw_op, raw_label, raw_key):
+                    if isinstance(candidate, str) and candidate.strip():
+                        op_name = candidate.strip()
+                        break
+                if op_name and op_name not in expected["operation"]:
+                    classification["deterministic_conflicts"].append(_item(
+                        "unknown_workflow_operation",
+                        f"workflow.js 操作“{op_name}”不在 Design Index 中",
+                        entity_type="operation",
+                        name=op_name,
+                        source=workflow_rel,
+                        extra={"flow": flow_key, "action_key": raw_key if isinstance(raw_key, str) else None},
+                    ))
+                from_states = action.get("from") or []
+                if isinstance(from_states, list):
+                    for from_key in from_states:
+                        if isinstance(from_key, str) and from_key not in defined_state_keys:
+                            classification["deterministic_conflicts"].append(_item(
+                                "unknown_workflow_transition_state",
+                                f"workflow.js 动作“{op_name or raw_key}”引用了未定义状态键“{from_key}”",
+                                entity_type="state",
+                                name=from_key,
+                                source=workflow_rel,
+                                extra={"flow": flow_key, "action": op_name or raw_key},
+                            ))
 
-    source["fixture_routes"] = [r.get("path") for r in fixture_routes if r.get("path")]
-    business_buttons = [b for b in buttons if b.get("source") not in fixture_files]
-    for button in business_buttons:
-        classification["needs_semantic_judgment"].append(_item(
-            "unanchored_button",
-            "发现未绑定 data-operation 的按钮，不能仅凭按钮文案判断其是否为 Design 授权操作",
-            entity_type="operation", name=button.get("text") or "未命名按钮", source=button.get("source"),
-        ))
-    classification["needs_semantic_judgment"].append(_item(
-        "semantic_scope_not_static",
-        "权限、数据范围、流程前置条件、复杂状态转换和动态渲染不由本脚本裁决",
-        source="Prototype 一致性检查边界",
-    ))
-
+    source["fixture_routes"] = fixture_routes
+    source["shell_home_routes"] = shell_home_routes
     summary = {key: len(classification[key]) for key in CLASSIFICATION_TYPES}
     if summary["deterministic_conflicts"]:
         exit_reason, exit_code = "deterministic_conflict", 1
-    elif summary["possible_omissions"]:
-        exit_reason, exit_code = "possible_omission", 0
-    elif summary["needs_semantic_judgment"]:
-        exit_reason, exit_code = "needs_semantic_judgment", 0
     else:
         exit_reason, exit_code = "no_static_conflict", 0
     return {
         "ok": not bool(summary["deterministic_conflicts"]),
-        "source": {**source, "scanned_files": scanned_files},
+        "source": source,
         "classification": classification,
         "summary": summary,
         "exit_reason": exit_reason,
@@ -530,7 +596,7 @@ def _run(root: Path, prototype_src: Path | None = None, design_manifest: Path | 
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Prototype Design 分层一致性检查（全量入口）")
+    parser = argparse.ArgumentParser(description="Prototype Design 确定性一致性检查（routes/workflow 对账）")
     parser.add_argument("--project-root", required=True, help="项目根目录")
     parser.add_argument("--prototype-src", type=Path, default=None,
                         help="覆盖 Prototype 源码目录（默认 <project-root>/output/prototype/src）")

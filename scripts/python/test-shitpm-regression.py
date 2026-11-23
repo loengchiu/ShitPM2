@@ -21,6 +21,10 @@ RETIRED = (
     "state-machine" + "-check.py",
     "verify-" + "against-metadata.py",
     "design-confirmation.py",
+    "prototype-source-check.py",
+    "prototype-shared-guard.py",
+    "test-prototype-source-check.py",
+    "test-prototype-shared-guard.py",
 )
 RETIRED_DOCS = (
     ("contracts", "design-orchestration-contract.md"),
@@ -28,13 +32,16 @@ RETIRED_DOCS = (
     ("schemas", "design-confirmation.schema.json"),
     ("templates", "decision-notes.md"),
     ("templates", "design.md"),
+    ("references", "prototype-shell.md"),
+    ("references", "prototype-component-behavior.md"),
+    ("references", "prototype-role-permission.md"),
 )
 RETIRED_DIRS = ("test-fixture/design-orchestration", "design-rule-cache", ".tmp-fusion")
 DIRECT_REGRESSION_SCRIPTS = (
     "test-design-index.py",
     "test-design-set.py",
     "test-prototype-consistency-check.py",
-    "test-prototype-source-check.py",
+    "test-prototype-mark-notes.py",
 )
 
 
@@ -108,6 +115,7 @@ def test_retained_tools_still_exist() -> None:
         "stage-prep.py",
         "prd-consistency-check.py",
         "prototype-consistency-check.py",
+        "prototype-mark-notes.py",
         "source-index.py",
         "context-runtime-check.py",
     ):

@@ -1,6 +1,6 @@
 # 图表组件 (Chart)
 
-> **阅读须知（本库注入，非官方原文）**：本篇来自 Ant Design 官方设计团队规范，正文未改动。**颜色**请一律改用本库 Tabler 主题（官方 `#1677ff` / `#52c41a` / `#faad14` / `#ff4d4f` 等只作语义标签理解）；**`var(--xxx)`** 只取数值语义，不照抄变量名。完整转换规则与数值对照见同目录 `ADAPTATION.md`。
+> **阅读须知（本库注入，非官方原文）**：本篇来自 Ant Design 官方设计团队规范，正文未改动。本库采用 **Ant Design 6 原生默认主题**，**`var(--xxx)`** 只取数值语义、不照抄变量名，图表 API 改用 `templates/prototype/src/shared/charts/Chart.jsx`（ECharts）。完整转换规则见同目录 `ADAPTATION.md`。
 
 本文件规定图表在 Ant Design 中后台页面中的使用边界、页面区块组合方式与指标卡规范入口。基础图表能力以 Ant Design Charts 官方文档为准：https://charts.ant.design/。
 

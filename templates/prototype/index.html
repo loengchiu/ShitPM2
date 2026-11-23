@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="./public/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="./src/styles/global.css" />
+  <title>加载中...</title>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="./vendor/runtime.js"></script>
+  <script src="./vendor/babel.min.js"></script>
+  <script>
+    (function () {
+      const RT = window.__PROTO_RUNTIME__ || {};
+      const VIRTUAL_BARE = {
+        react: RT.react,
+        'react/jsx-runtime': RT['react/jsx-runtime'],
+        'react/jsx-dev-runtime': RT['react/jsx-dev-runtime'],
+        'react-dom': RT['react-dom'],
+        'react-dom/client': RT['react-dom/client'],
+        antd: RT.antd,
+        'antd/locale/zh_CN': RT['antd/locale/zh_CN'],
+        '@ant-design/icons': RT['@ant-design/icons'],
+        dayjs: RT.dayjs,
+        'dayjs/locale/zh-cn': RT['dayjs/locale/zh-cn'],
+        echarts: RT.echarts,
+      };
+      const VIRTUAL_PATHS = {
+        '/src/shared/ui': RT.sharedUi,
+        '/src/shared/ui/index': RT.sharedUi,
+        '/src/shared/ui/index.jsx': RT.sharedUi,
+        '/src/shared/ui/contexts': RT.sharedContexts,
+        '/src/shared/ui/contexts.jsx': RT.sharedContexts,
+        '/src/shared/ui/DetailList': RT.sharedDetailList,
+        '/src/shared/ui/DetailList.jsx': RT.sharedDetailList,
+        '/src/shared/ui/PageFooter': RT.sharedPageFooter,
+        '/src/shared/ui/PageFooter.jsx': RT.sharedPageFooter,
+        '/src/shared/charts/Chart': RT.sharedCharts,
+        '/src/shared/charts/Chart.jsx': RT.sharedCharts,
+      };
+
+      const isLocal =
+        location.hostname === 'localhost' || location.hostname === '127.0.0.1' || location.hostname === '';
+      const compiledCache = new Map();
+      const resolvedAlias = new Map();
+      const loadingPromises = new Map();
+      const moduleExportsCache = new Map();
+      const loadedStyles = new Set();
+
+      function normalizePosix(p) {
+        const parts = p.split('/');
+        const stack = [];
+        for (const seg of parts) {
+          if (!seg || seg === '.') continue;
+          if (seg === '..') {
+            stack.pop();
+          } else {
+            stack.push(seg);
+          }
+        }
+        return '/' + stack.join('/');
+      }
+
+      function resolveRawPath(fromFile, spec) {
+        if (spec.startsWith('/')) return normalizePosix(spec);
+        const dir = fromFile.slice(0, fromFile.lastIndexOf('/'));
+        return normalizePosix(dir + '/' + spec);
+      }
+
+      function getVirtualModule(fromFile, spec) {
+        if (Object.prototype.hasOwnProperty.call(VIRTUAL_BARE, spec)) {
+          return VIRTUAL_BARE[spec];
+        }
+        if (spec.startsWith('.') || spec.startsWith('/')) {
+          const norm = resolveRawPath(fromFile, spec);
+          if (Object.prototype.hasOwnProperty.call(VIRTUAL_PATHS, norm)) {
+            return VIRTUAL_PATHS[norm];
+          }
+        }
+        return undefined;
+      }
+
+      function ensureCssLoaded(resolvedPath) {
+        if (loadedStyles.has(resolvedPath)) return;
+        loadedStyles.add(resolvedPath);
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = '.' + resolvedPath;
+        document.head.appendChild(link);
+      }
+
+      async function fetchCandidate(basePath) {
+        const hasExt = /\.[a-z0-9]+$/i.test(basePath);
+        const candidates = hasExt
+          ? [basePath]
+          : [basePath + '.jsx', basePath + '.js', basePath + '/index.jsx', basePath + '/index.js', basePath];
+        for (const cand of candidates) {
+          const resp = await fetch('.' + cand, { cache: isLocal ? 'no-store' : 'default' });
+          if (resp.ok) {
+            return { resolvedPath: cand, source: await resp.text() };
+          }
+        }
+        throw new Error('找不到模块文件: ' + basePath);
+      }
+
+      async function preloadModule(fromFile, spec) {
+        if (getVirtualModule(fromFile, spec) !== undefined) return;
+        const rawNorm = resolveRawPath(fromFile, spec);
+        if (rawNorm.endsWith('.css')) {
+          ensureCssLoaded(rawNorm);
+          resolvedAlias.set(rawNorm, rawNorm);
+          return;
+        }
+        if (loadingPromises.has(rawNorm)) {
+          return loadingPromises.get(rawNorm);
+        }
+        const task = (async () => {
+          const { resolvedPath, source } = await fetchCandidate(rawNorm);
+          resolvedAlias.set(rawNorm, resolvedPath);
+          resolvedAlias.set(resolvedPath, resolvedPath);
+          if (compiledCache.has(resolvedPath)) return;
+
+          if (resolvedPath.endsWith('.json')) {
+            const jsonData = JSON.parse(source);
+            compiledCache.set(resolvedPath, { type: 'json', data: jsonData, deps: [] });
+            return;
+          }
+
+          const deps = [];
+          const transformed = window.Babel.transform(source, {
+            filename: resolvedPath,
+            presets: [
+              ['env', { modules: 'commonjs' }],
+              ['react', { runtime: 'automatic' }],
+            ],
+            plugins: [
+              function collectDeps() {
+                return {
+                  visitor: {
+                    ImportDeclaration(p) {
+                      if (p.node.source && p.node.source.value) deps.push(p.node.source.value);
+                    },
+                    ExportNamedDeclaration(p) {
+                      if (p.node.source && p.node.source.value) deps.push(p.node.source.value);
+                    },
+                    ExportAllDeclaration(p) {
+                      if (p.node.source && p.node.source.value) deps.push(p.node.source.value);
+                    },
+                  },
+                };
+              },
+            ],
+          });
+          compiledCache.set(resolvedPath, { type: 'js', code: transformed.code, deps });
+          await Promise.all(deps.map((dep) => preloadModule(resolvedPath, dep)));
+        })();
+        loadingPromises.set(rawNorm, task);
+        return task;
+      }
+
+      function requireModule(fromFile, spec) {
+        const virtualMod = getVirtualModule(fromFile, spec);
+        if (virtualMod !== undefined) return virtualMod;
+        const rawNorm = resolveRawPath(fromFile, spec);
+        if (rawNorm.endsWith('.css')) {
+          ensureCssLoaded(rawNorm);
+          return {};
+        }
+        const resolvedPath = resolvedAlias.get(rawNorm) || rawNorm;
+        if (moduleExportsCache.has(resolvedPath)) {
+          return moduleExportsCache.get(resolvedPath).exports;
+        }
+        const entry = compiledCache.get(resolvedPath);
+        if (!entry) {
+          throw new Error('模块未预加载: ' + resolvedPath + ' (引用自 ' + fromFile + ')');
+        }
+        if (entry.type === 'json') {
+          const mod = { exports: entry.data };
+          moduleExportsCache.set(resolvedPath, mod);
+          return mod.exports;
+        }
+        const mod = { exports: {} };
+        moduleExportsCache.set(resolvedPath, mod);
+        const localRequire = (childSpec) => requireModule(resolvedPath, childSpec);
+        const fn = new Function('require', 'module', 'exports', entry.code + '\n//# sourceURL=' + resolvedPath);
+        fn(localRequire, mod, mod.exports);
+        return mod.exports;
+      }
+
+      async function boot() {
+        try {
+          await preloadModule('/', './src/main.jsx');
+          requireModule('/', './src/main.jsx');
+        } catch (err) {
+          console.error('[Prototype Loader]', err);
+          const root = document.getElementById('root');
+          if (root) {
+            root.innerHTML =
+              '<div style="padding:24px;font-family:sans-serif;">' +
+              '<h2 style="color:#cf1322;margin:0 0 8px;">原型运行加载失败</h2>' +
+              '<pre style="background:#fff1f0;border:1px solid #ffa39e;padding:12px;border-radius:6px;white-space:pre-wrap;">' +
+              String(err && err.stack ? err.stack : err) +
+              '</pre></div>';
+          }
+        }
+      }
+
+      boot();
+    })();
+  </script>
+</body>
+</html>
