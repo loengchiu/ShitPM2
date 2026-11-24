@@ -1,21 +1,25 @@
-# Prototype Mark 标注注入写法（Vite 源码工程版）
+# Prototype Mark 旁挂式标注规范
 
-> 只用于 `output/prototypemark/` 副本，不修改原始 `output/prototype/`。
+> 只生成或更新 `output/prototype/mark/notes.md`，严禁修改 `output/prototype/src/`、`vendor/`、Design 与 PRD。
 > 标注是选定事实源的展示载体，不新增来源之外的产品事实。
 
 ## 目录
 
 - [标注内容标准](#标注内容标准)
-- [锚点与编号](#锚点与编号)
+- [锚点匹配](#锚点匹配)
 - [标注数据](#标注数据)
+- [同页重名消歧](#同页重名消歧)
 - [用脚本生成 notes.md](#用脚本生成-notesmd)
-- [MarkLayer 组件](#marklayer-组件)
-- [角标、浮窗与索引](#角标浮窗与索引)
+- [旁挂运行时契约](#旁挂运行时契约)
+- [HTML 回退判定](#html-回退判定)
+- [运行时缺口提示](#运行时缺口提示)
+- [角标浮窗交互](#角标浮窗交互)
+- [交付两版](#交付两版)
 - [硬规则](#硬规则)
 
 ## 标注内容标准
 
-标注表示"这个控件有画面看不出来的内容要说"。既然标了，就把这个控件说不清的事说全；内容按性质分五类，同一控件可以同时出现多类：
+标注表示「这个控件有画面看不出来的内容要说」。既然标了，就把这个控件说不清的事一次写全；内容按性质分五类，同一控件可同时命中多类：
 
 | 类别 | 回答的问题 | 允许写的内容 |
 | --- | --- | --- |
@@ -25,82 +29,110 @@
 | 校验 | 填的时候能不能过 | 候选范围收敛；必填、动态必填；边界值、端点是否包含；格式、正则；联动、副作用；校验由前端拦还是后端兜底；重复提交、并发冲突；导入校验 |
 | 结果 | 点下去会发生什么 | 字段取值变化；副作用（生成单据、发通知、调外部接口）；事务边界；部分成败、跳过规则；失败提示、重试；幂等 |
 
-写的时候守三条：
+撰写守三条：
 
-- 不设内容上限，也不为版面好看合并或删条目；一个控件有多少说不清的事就写多少。
-- 内容超过一类时，浮窗按类别分 tab；只有一类就直接列出，不出 tab；没有内容的类别不出现。
-- 每条 `items` 必须能直接转成测试断言：含明确的**数值、阈值、枚举、状态名或条件—结果对**。
+- 不设内容上限，也不为版面好看合并或删减条目；一个控件有多少说不清的规则就写多少。
+- 同一控件只有一类内容时浮窗直接列出，不出 tab；有两类及以上时按类别分 tab，无内容的类别不写标题、不出 tab。
+- 每条 `- ` 必须能直接转成测试断言：包含明确的**数值、阈值、枚举、状态名或条件—结果对**。
 
 出现下列任一情况即删除该条：
 
 - 画面上一眼可见（字段名、按钮名、Tab、弹窗布局、空态文案）；
 - 通用交互常识（点击查询刷新列表、点击重置清空条件、点击取消关闭弹窗）；
 - 只有背景、版本沿革或流程叙述，没有可判断的条件或结果；
-- 与同一类别内另一条重复（典型是"规则"写一遍、"验收判断"再正反抄一遍）。
+- 与同一类别内另一条重复（典型是「规则」写一遍、「验收判断」再正反抄一遍）。
 
-不属于 mark 的内容：业务目标与背景、术语定义、角色职责叙述、版本沿革、完整验收场景清单——这些留在 PRD。
+不属于标注的内容：业务目标、背景介绍、术语定义、角色职责叙述、版本沿革、完整验收场景清单——这些留在 PRD。
 
-## 锚点与编号
+## 锚点匹配
 
-优先使用原型已有的语义锚点定位，并在该元素上写内部 id：
+旁挂模式下，原型源码与标注数据完全分离：**编号只存储在 `output/prototype/mark/notes.md`**（作为研发口头沟通的序号，如「第 7 条」），页面 `.jsx` 源码不写任何标注编号或注释属性。
 
-- 字段/列：`data-field` 所在元素，或表格 `columns[].title` 对应的表头单元格；
-- 录入控件：`data-field` 所在控件；antd 受控组件不转发 DOM 属性时，退到包裹它的最小 `<div>`（仍是该字段的小区域，不是整张卡片）；
-- 操作：`data-operation` 所在按钮，或操作组父容器（按钮同一行时合并标注）；
-- 页面级：`data-pm-mark-page="N"` 挂在页面容器上，**不出角标**；内容（流程、状态流转、整页数据范围）在右下角“本页 N 条备注”面板里直接展开。
+原型共享组件与壳层自动输出的语义 DOM 属性，以 [四类 DOM 锚点契约](prototype-writing.md#四类-dom-锚点契约唯一权威定义) 为唯一权威定义。标注运行时按「页面名 + 控件名 + 锚点（+ 可选第 4 段区块或弹窗名）」消费这些 DOM 属性（`StatusTag` 输出的 `[data-state]` 仅供本地自检与审查使用，不作标注匹配键）：
 
-`data-pm-mark` 的值同时是角标上显示的数字（研发说“第 7 条”能直接对上），在副本内全局唯一、不复用。一个控件只挂一条标注，把它的全部内容按类别放进同一条数据的 `categories` 里，不要写成 `"3,4"`。
+- `field`（字段与列）：匹配 `DataTable` 表头 `<th>` 与 `DetailList` 展示字段的 `[data-field]`；列表 `dataIndex` 为英文键而 Design 字段为中文时，依赖原型列定义显式声明的 `field: '<Design字段名>'`。
+- `input`（表单控件）：匹配 `FormSection`、`QueryCard`、`Toolbar` 中包裹录入控件的 `.proto-field-control[data-field]`，回退 `.ant-form-item-label [data-field]`。
+- `action`（按钮操作）：匹配 `FlowActions`、`BatchBar`、`RowActions`、`ActionBar`、`PageHeader`、`SectionCard`、`IconButton` 等按钮输出的 `[data-operation]:not([data-ignore-anchor="true"])`。
+- `page`（页面规则）：按 `[data-page]` 的值匹配路由页面名，**不出角标**；流程规则、状态流转与整页数据范围直接在右下角「本页 N 条备注」面板顶部展开。
 
-禁止把 `data-pm-mark` 挂在整张 `<Card>`、整张 `<Table>`、整个 `<Form>`、`<div>` 页面容器上——那会让角标落在容器右上角、离真正要看的控件几十到几百像素，研发点开也读不到直接答案。
-
-标注数量不设上限，也不设"每页 N 条"的软指标：页面有多少控件说不清就标多少条。禁止为了"角标少一点好看"按区块聚合、只保留重点，或反过来为凑数给画面可见内容立标注。同一控件的多条同类内容合并进该类别的 `items`；不同类别各成一个 tab，不互相挤占。
+禁止把标注挂在整张 `<Card>`、整张 `<Table>`、整个 `<Form>` 或聚合标题上——角标必须落在具体控件上，研发点开才能读到直接答案；也不得为追求「角标数量少」把多控件规则强行合并。当前状态未在页面渲染的控件（如折叠的筛选条件、未打开的弹窗、其他角色或步骤项）不绘制角标，内容仍在右下角面板完整可读。
 
 ## 标注数据
 
-备注文字只放在原型根目录的 `notes.md` 一个文件里，用户直接改这个文件，保存后原型热刷新即见。不要在 JS 里另存一份备注文字。
+标注正文只存放在 `output/prototype/mark/notes.md` 一个文件中；浏览器加载原型时由运行时脚本直接拉取并解析，修改保存后刷新浏览器即见，不另外生成或维护 JS 数据文件。
 
-`notes.md` 格式（四级标题，缩进无关）：
+`notes.md` 采用四级标题格式（缩进无关，首行允许以 `<!-- ... -->` 注释开头）：
 
 ```md
-<!-- 备注文字都在这个文件里改，保存后原型自动刷新。 -->
+<!-- 备注文字都在这个文件里改，保存后刷新原型即见。
+     格式：# 页面名 / ## 编号 控件名 锚点 [区块或弹窗名] / ### 类别 / - 一条内容 -->
 
-# 租金账单
+# 季度账单
 
-## 1 批量操作按钮（提交/通过/驳回/确认应收等） action
+## 1 批量提交 action
 
 ### 权限
-- 按当前角色显示对应批量动作；勾选行状态与该动作要求不符时按钮不可用。
-- 单次上限 200 条，超出时禁止提交并提示分批处理。
+- 仅服务区财务与运营管理员可见；选中行包含非「待提交」状态时按钮置灰并提示「仅待提交账单可批量提交」。
+- 单次勾选上限 200 条，超出时拦截提交并提示分批处理。
 
 ### 结果
-- 只对所选且状态相符的账单生效；状态不符的行跳过并提示，已成功的账单不回滚。
+- 仅更新状态为「待提交」的选中账单为「待审核」，状态不符的行跳过并给出失败明细，已成功行不回滚。
 
-## 2 区域 input
+## 2 区域 input 筛选条件
 
 ### 校验
-- 四类角色始终可见本筛选项，候选按当前角色组织权限收敛，越权区域不出现（不是置灰）。
+- 四类角色始终可见本筛选项，下拉候选按当前角色数据范围收敛，无权区域不出现。
+
+## 3 区域 input 新增账单
+
+### 校验
+- 仅允许选择当前启用且未关联本期账单的服务区区域；切换区域时清空已选商户并重算应收周期。
+
+## 4 季度账单 page
+
+### 口径
+- 默认按账期倒序、创建时间倒序排列，每页展示 20 条，切换页签保留当前筛选条件。
 ```
 
 字段约束：
 
-- `# 页面名` 等于该页 `data-page` 的值，用于索引面板按页归组；
-- `## 编号 控件名 锚点` 一行一条：编号是数字且与 `data-pm-mark` 的值一致；控件名与页面文案同名、不加括注；锚点取 `field` / `input` / `action` / `page`，只决定挂在哪类控件上，不限制能写哪几类内容；
-- `### 类别` 只能取五类名之一并原样照抄：`口径`、`权限`、`流转`、`校验`、`结果`；同一控件按 `口径 → 权限 → 流转 → 校验 → 结果` 顺序排列，同一类只出现一次；
-- `- ` 一行一条内容，每条表达一个可执行条件、结果或可断言的口径；同一类的多条内容各占一行，不合并成一段；
-- 编号在副本内全局唯一、不复用，只用于把 `data-pm-mark` 与备注对上。
+- `# 页面名`：必须与原型路由 `route.title`（即页面根节点 `[data-page]` 值）逐字一致，用于按页归组。
+- `## 编号 控件名 锚点 [区块或弹窗名]`：
+  - `编号`：正整数，在整份 `notes.md` 内全局唯一、不复用，用于研发口头引用序号。
+  - `控件名`：与页面渲染出的 `data-field`、`data-operation` 或 `page` 页面名完全一致，不添加额外括号注释。
+  - `锚点`：严格取 `field`、`input`、`action`、`page` 之一，且作为三段与可选第 4 段的分界关键字。
+  - `区块或弹窗名`：可选第 4 段，默认省略；仅在同页同控件名同锚点出现多次时附加，用于容器收窄（见下一节）。
+- `### 类别`：只能取 `口径`、`权限`、`流转`、`校验`、`结果` 五类名之一并原样照抄；同一控件下按此固定顺序排列，每类最多出现一次。
+- `- `：每行一条独立可断言规则，不把多条条件合并成一段。
 
-解析器是 `src/shared/pm/notes.js`：用 Vite 的 `?raw` 读入 `notes.md` 并解析成 `PM_ANNOTATIONS`，不引入依赖、不需要额外插件。它同时导出 `NOTES_ISSUES`——读不懂的行（类别名写错、`##` 缺编号、`- ` 悬空）会连行号一起记下来，索引面板顶部用红字列出，不静默丢内容。**`notes.js` 是生成物，不手改；要改文字只改 `notes.md`。**
+解析容错：运行时解析 `notes.md` 时，格式异常的行（缺少编号、未知锚点或类别名、悬空 `- ` 行）连同行号一并收集进问题列表并在索引面板顶部红字展示，不静默丢弃内容。
+
+## 同页重名消歧
+
+- **默认三段、碰撞再用第 4 段**：
+  - 同一页面内 `(控件名, 锚点)` 唯一时保持三段 `## 编号 控件名 锚点`。同页同控件名但锚点不同（例如筛选条件 `input` 与表格列 `field`）已由结构选择器天然区分，不加第 4 段。
+  - 同一页面内不同区块、弹窗或抽屉存在相同的 `(控件名, 锚点)` 时（例如列表筛选区 `QueryCard` 与新增弹窗均存在「备注 input」），在 `##` 行尾以单空格分隔附加第 4 段 `区块或弹窗名`。
+- **容器标题匹配来源**：
+  - 弹窗与抽屉：匹配可见 `.ant-modal` 内的 `.ant-modal-title`，或 `.ant-drawer` 内的 `.ant-drawer-title`。
+  - 卡片与详情区块：匹配 `.ant-card` 内的 `.ant-card-head-title` 或内部 `.ant-descriptions-title`。
+  - 筛选区块：匹配 `.proto-query-card`（固定识别 `筛选条件`、`查询条件`、`筛选区`、`查询区` 四个标题别名）。
+- **执行步骤**：
+  1. 先执行生成脚本：当同一 `(页面名, 控件名, 锚点)` 跨多个非空 Design `table.block` 出现时，脚本自动附加对应的 `table.block` 名称作为第 4 段。
+  2. 人工新增或微调第 4 段时，核对第 4 段文字与页面实际渲染的弹窗标题、卡片标题或 `筛选条件` 逐字一致。
+  3. 当该区块或弹窗尚未展开时，运行时跳过该条目的角标绘制，不跨区误挂到其他区块的同名控件，条目内容仍在右下角面板可读。
 
 ## 用脚本生成 notes.md
 
-备注文字是 Design 的投影，不是重新写一遍 Design。**先跑脚本机械抽取，再只补脚本报出来的缺口**，不要从头逐控件手写。
+备注文字是 Design 的投影，不是重新写一遍 Design。先跑脚本机械抽取，再人工补充脚本报出的缺口，不要从头逐控件手写：
 
 ```bash
-python $BUNDLE/scripts/python/prototype-mark-notes.py <项目根>          # 只打印报告
-python $BUNDLE/scripts/python/prototype-mark-notes.py <项目根> --write   # 写 notes.md 与 notes.todo.md
+python $BUNDLE/scripts/python/prototype-mark-notes.py <项目根>          # 只打印报告与缺口检查
+python $BUNDLE/scripts/python/prototype-mark-notes.py <项目根> --write   # 生成 output/prototype/mark/notes.md 与 notes.todo.md
 ```
 
-脚本读 `output/design/**/模块设计/*.md`，按固定的列到类别映射生成条目：
+脚本默认读取 `output/design/**/模块设计/*.md` 与 `output/prototype/src/`，把正式备注写入 `output/prototype/mark/notes.md`，把待人工判定的缺口写入 `output/prototype/notes.todo.md`（不放入 `mark/` 目录）。
+
+字段表、操作表到五类的固定列映射：
 
 | 来源 | 列 | 类别 |
 | --- | --- | --- |
@@ -114,557 +146,108 @@ python $BUNDLE/scripts/python/prototype-mark-notes.py <项目根> --write   # �
 
 「字段来源」「入口/触发方式」「输入（字段级）」「交互方式」不映射：前两个是表名和入口位置，后两个是画面可见的控件形态。
 
-除了表格，脚本还读两处设计内容——它们都写在画面上看不出来的地方：
+除表格外，脚本同时抽取以下两处设计内容与规则正文：
 
-- `- 页面展示行为：…` 行（每个 `### 页面：X` 下一行）：默认排序、每页条数、筛选是否保留、倒序还是正序。按分号拆句、逐句归类后并进该页的页面级条目。
-- `### 导出模板` 整节：`#### 通用导出规则` 挂到每个导出按钮上；`#### 导出模板：X` 按模板名找到触发它的操作（清运结算表 → 导出清运结算表），整节并进那个按钮条目。小节键到类别的映射：适用条件 → 权限；交互 → 流转；文件标题、文件名、表头信息、表列、明细表列、固定值、规格/服务标准、备注、合计行、底部签字栏、对账周期、不包含字段 → 口径；空值处理 → 校验。「不包含字段」这类否定小节跳过。
+- `- 页面展示行为：…` 行（每个 `### 页面：X` 下一行）：默认排序、每页条数、筛选是否保留、倒序还是正序。按分号拆句、逐句归类后并入该页的 `page` 条目。
+- `### 导出模板` 整节：`#### 通用导出规则` 挂到每个导出按钮上；`#### 导出模板：X` 按模板名匹配触发它的操作（如清运结算表 → 导出清运结算表），整节并入该按钮条目。小节键映射：适用条件 → 权限；交互 → 流转；文件标题、文件名、表头信息、表列、明细表列、固定值、规格/服务标准、备注、合计行、底部签字栏、对账周期 → 口径；空值处理 → 校验；「不包含字段」这类否定小节跳过。
+- `#### 规则 N` 正文按行归类后分发：规则名与某页独占操作名互为子串时整条落入该按钮条目；否则以字段名开头（前 12 字内）的行落入对应控件；其余进入 `page` 条目。判定顺序为标题含页面名 → 独占操作名 → 字段名命中数；`计算示例` 之后的示例数据不进入备注。
 
-`#### 规则 N` 的正文按行归类后分发：规则名与某页独占操作名互为子串时（规则 4：清运结算表 → 导出清运结算表），整条落到那个按钮条目；否则以某个字段名开头（位置在前 12 字内）的行落到该控件；其余进页面级条目。判定顺序是标题含页面名 → 独占操作名 → 字段名命中数。`计算示例` 之后的示例数据不进备注。
+脚本内置过滤以下噪音，人工不要回写：纯控件形态（只读、必填、文本、金额、下拉选择）、纯位置描述（「门店行展示」）、全局格式复述（「保留 2 位小数带千分位」）、空值占位（「为空时显示 -」「空字段显示 -」）、只说没做什么的短句（「不改变账单」「不设置行数上限」）、控件名同义复述（「区域 → 档案所属区域」）、表头字段清单（「表头展示 A、B、C」）、列表页通用操作（查询、重置、查看、编辑、返回）、句间重复（同一句跨规则与模板仅保留首次）。
 
-脚本自己过滤的噪音（不用再手删）：纯控件形态（只读、必填、文本、金额、下拉选择）、纯位置描述（「门店行展示」）、全局格式复述（「保留 2 位小数带千分位」）、空值占位（「为空时显示 -」「空字段显示 -」）、只说没做什么的短句（「不改变账单」「不设置行数上限」）、控件名的同义复述（「区域 → 档案所属区域」）、表头字段清单（「表头展示 A、B、C」）、列表页通用操作（查询、重置、查看、编辑、返回）、句间重复（同一句在规则正文与导出模板里各出现一次，跨类别也只留第一次）。
+编号分配与跨次稳定规则：
 
-跑完看三份输出，缺口在这里补：
+- 不依赖原型源码里的任何标注属性：脚本按稳定键（页面、区块、控件名、锚点）确定性分配递增编号。
+- 重复执行 `--write` 时，脚本先读取既有 `output/prototype/mark/notes.md` 保留已分配编号，新增条目沿最大编号继续递增，已有编号不漂移、不重排。
+- 同页同 `(控件名, 锚点)` 跨多个区块出现时，自动附加第 4 段区块名。
 
-1. **落位条目数**——写进 `notes.md` 的条数。为 0 说明设计表格没被识别，先查设计格式。
-2. **设计有、源码没挂**（`notes.todo.md`）——设计里写了内容、源码里没有对应 `data-pm-mark`。逐条判断是补挂还是丢弃，不要一律补。
-3. **源码标了、设计没写**（标准输出）——编号在源码里、设计表格里没有同名行。多半是设计把它写在了别处（操作表的表头、规则正文），需要人写一条并挂到最接近的控件上；确实是多余的标记就删掉。
+执行后重点检查三项输出：
 
-`notes.todo.md` 里每条都带设计原文（`<!-- 设计原文 -->` 注释块），判断「画面可见、不用标」还是「设计写得太虚」时不用回头翻设计。
+1. **落位条目数**：写入 `output/prototype/mark/notes.md` 的条数；为 `0` 说明设计表格未被识别，先核对 Design 格式。
+2. **待处理清单**：`output/prototype/notes.todo.md` 保留了 `<!-- 设计原文 -->` 注释块，逐条决定补进 `notes.md` 或确认画面已可见而丢弃，不机械全补。
+3. **标准输出提示**：核对跨页重名告警、无独占操作名的导出模板以及控件名与 `output/prototype/src/` 可能的命名差异。
 
-脚本不做的三件事，靠人判断：
+脚本无法替代的三项人工判断：规则正文里单独写的计算公式与按状态分角色的权限矩阵、页面级条目过长时的冗余裁剪、自定义或暂缺语义锚点组件（记入缺口清单后仍在右下角面板可读）。修改脚本后运行 `python $BUNDLE/scripts/python/test-prototype-mark-notes.py` 验证回归。
 
-- 设计留空、但研发会问的内容（公式只写在规则里没落到字段行、按状态分角色的权限矩阵）；
-- 页面级条目（流程、状态流转、整页数据范围）的取舍——脚本会把规则正文塞进页面级，膨胀了要人工删；
-- 动态挂载的标记（`data-pm-mark={infoMarks[label]}`、共用组件 `okButtonProps` 里挂的）脚本正则扫不到，会误报成「设计有、源码没挂」。
+## 旁挂运行时契约
 
-`scripts/python/test-prototype-mark-notes.py` 用最小夹具覆盖上述规则，改脚本后先跑它。
+旁挂运行时由独立脚本与样式表组成，唯一代码源位于 `$BUNDLE/templates/prototype/mark/mark.js` 与 `$BUNDLE/templates/prototype/mark/mark.css`（本规范只约定行为契约，不内嵌源码全文）。
 
+零构建模板 `$BUNDLE/templates/prototype/index.html` 在尾部通过两行外部标签加载旁挂层：
 
-## MarkLayer 组件
-
-`src/shared/pm/MarkLayer.jsx`（角标 `position: fixed`，`document.body` 挂载）：
-
-```jsx
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { PM_ANNOTATIONS, NOTES_ISSUES } from './notes.js';
-
-const ANCHOR_LABELS = { field: '字段与列', input: '表单控件', action: '按钮操作', page: '页面规则' };
-const POPUP_WIDTH = 420;
-const GAP = 8;
-
-function noteOf(id) {
-  return (id && PM_ANNOTATIONS[id]) || null;
-}
-
-function isVisible(el) {
-  const rect = el.getBoundingClientRect();
-  return rect.width > 0 && rect.height > 0;
-}
-
-// antd 的 .ant-modal-root 常驻 DOM（宽=视口、高=0），只能查真正打开的遮罩容器。
-function overlayRoots() {
-  return Array.from(document.querySelectorAll('.ant-modal-wrap, .ant-drawer-content-wrapper')).filter(isVisible);
-}
-
-function collect() {
-  const overs = overlayRoots();
-  const items = [];
-  document.querySelectorAll('[data-pm-mark], [data-pm-mark-page]').forEach((el) => {
-    const id = el.getAttribute('data-pm-mark') || el.getAttribute('data-pm-mark-page');
-    const note = noteOf(id);
-    if (!note || !isVisible(el)) return;
-    if (overs.length && !overs.some((root) => root.contains(el))) return;
-    items.push({ id, el, note, pageOnly: !el.hasAttribute('data-pm-mark') });
-  });
-  return items;
-}
-
-function placePopup(rect) {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  let left = rect.right - POPUP_WIDTH;
-  if (left < GAP) left = Math.min(rect.left, vw - POPUP_WIDTH - GAP);
-  if (left < GAP) left = GAP;
-  let top = rect.bottom + GAP;
-  const maxH = Math.min(vh * 0.7, 560);
-  if (top + maxH > vh - GAP) top = Math.max(GAP, vh - maxH - GAP);
-  return { top, left };
-}
-
-function anchorRectStyle(rect) {
-  if (!rect) return { display: 'none' };
-  return { top: rect.top - 2, left: rect.left - 2, width: rect.width + 4, height: rect.height + 4 };
-}
-
-export default function MarkLayer() {
-  const [targets, setTargets] = useState([]);
-  const [openId, setOpenId] = useState(null);
-  const [activeTab, setActiveTab] = useState(0);
-  const [indexOpen, setIndexOpen] = useState(false);
-  const [anchorRect, setAnchorRect] = useState(null);
-  const frame = useRef(0);
-
-  const refresh = useCallback(() => {
-    cancelAnimationFrame(frame.current);
-    frame.current = requestAnimationFrame(() => setTargets(collect()));
-  }, []);
-
-  useEffect(() => {
-    refresh();
-    const observer = new MutationObserver(refresh);
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true });
-    window.addEventListener('resize', refresh);
-    window.addEventListener('scroll', refresh, true);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', refresh);
-      window.removeEventListener('scroll', refresh, true);
-      cancelAnimationFrame(frame.current);
-    };
-  }, [refresh]);
-
-  useEffect(() => {
-    if (!openId) return undefined;
-    const onKey = (event) => {
-      if (event.key === 'Escape') setOpenId(null);
-    };
-    window.addEventListener('keydown', onKey);
-    const timer = window.setInterval(() => {
-      const hit = targets.find((t) => t.id === openId);
-      if (hit) setAnchorRect(hit.el.getBoundingClientRect());
-    }, 200);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      window.clearInterval(timer);
-    };
-  }, [openId, targets]);
-
-  const active = targets.find((t) => t.id === openId) || null;
-  const activeNote = active ? active.note : null;
-  const categories = activeNote ? activeNote.categories || [] : [];
-  const current = categories[activeTab] || categories[0] || null;
-  const pageName = (targets[0] && targets[0].note.page) || '';
-  const pageList = targets.filter((t) => t.note.page === pageName);
-  const pageNotes = pageList.filter((t) => t.pageOnly);
-  const controlMarks = pageList.filter((t) => !t.pageOnly);
-
-  const open = (target, tabIndex = 0) => {
-    setOpenId(target.id);
-    setActiveTab(tabIndex);
-    setAnchorRect(target.el.getBoundingClientRect());
-  };
-
-  return (
-    <>
-      {controlMarks.map((target) => {
-        const rect = target.el.getBoundingClientRect();
-        return (
-          <span
-            key={target.id}
-            className={`pm-badge${openId === target.id ? ' pm-badge-active' : ''}`}
-            style={{ top: Math.max(4, rect.top - 8), left: Math.min(window.innerWidth - 26, rect.right - 8) }}
-            title={`${target.id} ${target.note.label}`}
-            role="button"
-            tabIndex={0}
-            aria-label={`第 ${target.id} 条标注：${target.note.label}`}
-            onClick={() => (openId === target.id ? setOpenId(null) : open(target, 0))}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' || event.key === ' ') open(target, 0);
-            }}
-          >
-            {target.id}
-          </span>
-        );
-      })}
-
-      {openId && activeNote
-        ? createPortal(
-            <div
-              className="pm-popup"
-              style={{ ...placePopup(anchorRect || { top: 80, bottom: 80, left: 80, right: 480 }), width: POPUP_WIDTH }}
-              role="dialog"
-              aria-label={`${activeNote.label} 的说明`}
-            >
-              <div className="pm-popup-head">
-                <span className="pm-popup-id">{active.id}</span>
-                <span className="pm-popup-title">{activeNote.label}</span>
-                <span className="pm-popup-anchor">{ANCHOR_LABELS[activeNote.anchor] || activeNote.anchor}</span>
-                <button type="button" className="pm-popup-close" onClick={() => setOpenId(null)} aria-label="关闭">×</button>
-              </div>
-              {categories.length > 1 ? (
-                <div className="pm-tabs" role="tablist">
-                  {categories.map((category, index) => (
-                    <button
-                      key={category.title}
-                      type="button"
-                      role="tab"
-                      aria-selected={index === activeTab}
-                      className={`pm-tab${index === activeTab ? ' pm-tab-active' : ''}`}
-                      onClick={() => setActiveTab(index)}
-                    >
-                      {category.title}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-              <div className="pm-popup-body">
-                {current ? (
-                  <ul className="pm-section-list">
-                    {current.items.map((item) => <li key={item}>{item}</li>)}
-                  </ul>
-                ) : null}
-              </div>
-            </div>,
-            document.body,
-          )
-        : null}
-
-      {openId && active ? <div className="pm-outline" style={{ ...anchorRectStyle(anchorRect) }} /> : null}
-
-      <div className="pm-index">
-        {indexOpen ? (
-          <div className="pm-index-panel" role="dialog" aria-label="本页备注">
-            <div className="pm-index-head">本页 {pageList.length} 条备注</div>
-            {NOTES_ISSUES.length > 0 ? (
-              <div className="pm-issue">
-                notes.md 有 {NOTES_ISSUES.length} 处没读懂：
-                {NOTES_ISSUES.map((issue) => <div key={issue}>{issue}</div>)}
-              </div>
-            ) : null}
-            {pageNotes.map((note) => (
-              <div className="pm-index-section" key={note.id}>
-                <div className="pm-index-group-title">{note.note.label}</div>
-                {(note.note.categories || []).map((category) => (
-                  <div className="pm-index-note" key={category.title}>
-                    <div className="pm-index-note-title">{category.title}</div>
-                    <ul className="pm-section-list">
-                      {category.items.map((item) => <li key={item}>{item}</li>)}
-                    </ul>
-                  </div>
-                ))}
-              </div>
-            ))}
-            {controlMarks.length > 0 ? (
-              <div className="pm-index-section">
-                {controlMarks.map((target) => (
-                  <button key={target.id} type="button" className="pm-index-item" onClick={() => open(target, 0)}>
-                    <span className="pm-index-num">{target.id}</span>
-                    <span className="pm-index-label">{target.note.label}</span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-        <button type="button" className="pm-index-btn" onClick={() => setIndexOpen((v) => !v)}>
-          本页 {pageList.length} 条备注
-        </button>
-      </div>
-    </>
-  );
-}
+```html
+<link rel="stylesheet" href="./mark/mark.css" />
+<script src="./mark/mark.js" defer></script>
 ```
 
-```css
-.pm-badge {
-  position: fixed;
-  z-index: 9995;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 4px;
-  box-sizing: border-box;
-  border-radius: 8px;
-  background: #0e6e63;
-  box-shadow: 0 0 0 2px #faf7f1, 0 2px 6px rgba(14, 110, 99, 0.28);
-  color: #faf7f1;
-  font: 700 10px/1 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
-  font-style: normal;
-  cursor: pointer;
-  opacity: 0.82;
-  transition: opacity 0.12s ease, transform 0.12s ease;
-  user-select: none;
-}
-.pm-badge:hover,
-.pm-badge-active {
-  opacity: 1;
-  transform: scale(1.14);
-}
-.pm-badge:focus-visible {
-  outline: 2px solid #0e6e63;
-  outline-offset: 1px;
-}
+运行时必须遵守以下执行契约：
 
-.pm-popup {
-  position: fixed;
-  z-index: 9999;
-  display: flex;
-  flex-direction: column;
-  max-height: min(70vh, 560px);
-  border: 1px solid #e2dcd0;
-  border-radius: 10px;
-  background: #fdfbf7;
-  box-shadow: 0 12px 32px rgba(61, 55, 48, 0.18);
-  color: #3d3730;
-  font: 13px/1.62 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
-  overflow: hidden;
-}
-.pm-popup-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 11px 13px 9px;
-}
-.pm-popup-id {
-  flex: none;
-  min-width: 16px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: #0e6e63;
-  color: #faf7f1;
-  font-size: 11px;
-  font-weight: 600;
-  text-align: center;
-}
-.pm-popup-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: #2f2b29;
-  font-size: 13px;
-  font-weight: 600;
-}
-.pm-popup-anchor {
-  flex: none;
-  padding: 1px 7px;
-  border-radius: 4px;
-  background: #ede8de;
-  color: #857d70;
-  font-size: 11px;
-  font-weight: 500;
-}
-.pm-popup-close {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: #a89b8d;
-  font-size: 15px;
-  line-height: 1;
-  cursor: pointer;
-}
-.pm-popup-close:hover {
-  background: #f3efe7;
-  color: #3d3730;
-}
+- **页面名与 Portal 作用域**：
+  - 始终从 `#root` 内的 `[data-page]` 属性读取当前 `pageName`，用于筛选 `notes.md` 对应页面段落。
+  - 每轮收集前检查可见 AntD 弹层 `overlayRoots()`（`.ant-modal-wrap, .ant-drawer-content-wrapper` 且尺寸宽高均大于 0；`.ant-modal-root` 常驻无尺寸，不可作为打开依据）。
+  - 存在可见弹层时，控件匹配作用域切换为可见弹层根节点（AntD Modal/Drawer 通过 Portal 挂载在 `document.body` 下、`[data-page]` 外部），同时隐藏遮罩下的页面角标；无弹层时作用域为 `[data-page="<pageName>"]`。
+- **第 4 段容器收窄**：
+  - 当条目带第 4 段 `区块或弹窗名` 时，先在当前作用域内匹配标题相符的容器（`.ant-modal` / `.ant-drawer` / `.ant-card` / `.proto-query-card`），再于该容器内部执行后续结构化选择器；未找到目标容器时不跨区查找。
+- **结构化选择器（避免错挂单元格与小号标签）**：
+  - 所有选择器必须先排除 `.ant-table-measure-row` 内的隐藏测量节点，且元素必须满足 `rect.width > 0 && rect.height > 0`；同一条目命中多个节点时仅取文档序首个可见节点。
+  - `field`：按 `th [data-field="<name>"]` → `.ant-descriptions-item-label [data-field="<name>"]` → `.ant-descriptions-item-content [data-field="<name>"]` → 排除 `.proto-field-control` 与 `td [data-field]` 的 `[data-field="<name>"]` 顺序取首个可见元素。
+  - `input`：按 `.proto-field-control[data-field="<name>"]` → 回退 `.ant-form-item-label [data-field="<name>"]` 取首个可见元素（绝不命中 `th` 或 `td`；`QueryCard` 折叠项因 `display: none` 不可见时自动跳过，待点「展开」后重扫再挂）。
+  - `action`：匹配 `[data-operation="<name>"]:not([data-ignore-anchor="true"])` 取首个可见元素。
+  - `page`：不查找控件节点，按 `pageName` 归入右下角面板顶部内联展开。
+- **冷启动与常驻监听**：
+  - 获取并解析 `notes.md` 后立即首帧扫描，无固定轮询时间上限。
+  - 在 `document.body` 挂载**常驻 `MutationObserver`**，监听 `{ childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'data-page'] }`，配合 `requestAnimationFrame`（或 150ms 节流）以及 `resize` / 捕获阶段 `scroll` 事件刷新位置，自然覆盖预打包大脚本冷加载、路由切换、弹窗开合、分步表单与筛选区折叠切换。
 
-.pm-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 0 13px 9px;
-  border-bottom: 1px solid #ede8de;
-}
-.pm-tab {
-  padding: 3px 9px;
-  border: 1px solid #e2dcd0;
-  border-radius: 12px;
-  background: transparent;
-  color: #857d70;
-  font: inherit;
-  font-size: 12px;
-  line-height: 1.4;
-  cursor: pointer;
-}
-.pm-tab:hover {
-  border-color: #9dbfb8;
-  color: #0e6e63;
-}
-.pm-tab-active {
-  border-color: #0e6e63;
-  background: #0e6e63;
-  color: #faf7f1;
-}
-.pm-tab-active:hover {
-  color: #faf7f1;
-}
+## HTML 回退判定
 
-.pm-popup-body {
-  flex: 1;
-  min-height: 0;
-  padding: 11px 15px 13px;
-  overflow: auto;
-}
-.pm-section-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  color: #3d3730;
-}
-.pm-section-list li {
-  position: relative;
-  padding-left: 12px;
-}
-.pm-section-list li + li {
-  margin-top: 7px;
-}
-.pm-section-list li::before {
-  position: absolute;
-  top: 9px;
-  left: 2px;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: #c0b8ab;
-  content: '';
-}
+`mark.js` 必须通过 `fetch('./mark/notes.md', { cache: 'no-store' })` 加载标注文件，保证移除或更新 `mark/notes.md` 后立即生效。
 
-.pm-outline {
-  position: fixed;
-  z-index: 9994;
-  border: 1.5px dashed #0e6e63;
-  border-radius: 4px;
-  background: rgba(14, 110, 99, 0.05);
-  pointer-events: none;
-}
+满足以下任一条件时判定「当前处于无标注模式」，**静默退出、不注入任何 DOM、不输出报错**：
 
-.pm-index {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 9996;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-}
-.pm-index-btn {
-  height: 28px;
-  padding: 0 12px;
-  border: 1px solid #e2dcd0;
-  border-radius: 14px;
-  background: #fdfbf7;
-  box-shadow: 0 2px 10px rgba(61, 55, 48, 0.12);
-  color: #0e6e63;
-  font: 600 12px/1 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
-  cursor: pointer;
-}
-.pm-index-btn:hover {
-  border-color: #9dbfb8;
-}
-.pm-index-panel {
-  width: 300px;
-  max-height: min(60vh, 460px);
-  padding: 10px 12px 12px;
-  border: 1px solid #e2dcd0;
-  border-radius: 10px;
-  background: #fdfbf7;
-  box-shadow: 0 12px 32px rgba(61, 55, 48, 0.18);
-  overflow: auto;
-  font: 12px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
-}
-.pm-index-head {
-  margin-bottom: 8px;
-  color: #2f2b29;
-  font-size: 12px;
-  font-weight: 600;
-}
-.pm-issue {
-  margin-bottom: 8px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  background: #fdf3e7;
-  color: #a5523f;
-  font-size: 11px;
-  line-height: 1.5;
-}
-.pm-index-group-title {
-  margin: 4px 0 3px;
-  color: #0e6e63;
-  font-size: 11px;
-  font-weight: 600;
-}
-.pm-index-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pm-index-num {
-  flex: none;
-  min-width: 16px;
-  padding: 0 4px;
-  border-radius: 8px;
-  background: #e6f0ee;
-  color: #0e6e63;
-  font-size: 10px;
-  font-weight: 700;
-  text-align: center;
-}
-.pm-index-section + .pm-index-section {
-  margin-top: 11px;
-  padding-top: 10px;
-  border-top: 1px solid #ede8de;
-}
-.pm-index-note + .pm-index-note {
-  margin-top: 6px;
-}
-.pm-index-note-title {
-  margin: 4px 0 2px;
-  color: #857d70;
-  font-size: 11px;
-  font-weight: 600;
-}
-.pm-index-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 3px 4px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: #3d3730;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.pm-index-item:hover {
-  background: #f3efe7;
-  color: #0e6e63;
-}
-```
+1. 请求异常（例如本地以 `file://` 协议直接打开 HTML 触发跨域或读取限制）；
+2. `!resp.ok`（例如 HTTP 404 / 403）；
+3. 响应头 `Content-Type` 包含 `text/html`；
+4. 去除前导空白后的响应正文以 `<!doctype` 或 `<html` 开头（不区分大小写，用于识别 Cloudflare Pages 等静态托管缺失文件时回退返回的 `index.html`）。
 
-## 角标、浮窗与索引
+**禁止误判**：不得以「正文首行是 `<!--`」拒收响应——`prototype-mark-notes.py` 生成的合法 `notes.md` 首行即为 `<!-- ... -->` 注释。
 
-1. 角标 `position: fixed`、`createPortal` 挂 `document.body`；不插进目标元素内部，不改目标元素的 class、结构或内容。
-2. 角标贴在**所标控件**右上角外侧（`top = rect.top - 7`，`left = rect.right - 7`），并在视口内收敛；页面级规则不出角标，只在右下角备注面板展开。
-3. 浮窗由角标点击打开，再点同一角标关闭；Esc、点击空白、X 均可关闭；同一时刻只开一个浮窗。
-4. 浮窗默认在控件下方 8px、左对齐；右侧越界左移、下方越界上翻、仍不够则贴边，绝不出屏。
-5. 浮窗打开时给目标控件画 1.5px 主色虚线框（`pointer-events: none`），叠在元素上不拦截点击。
-6. 弹窗/抽屉打开时，只显示位于其中的角标，遮罩下的页面角标隐藏。
-7. 角标内显示内部 id 数字：`min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px` 主色底、纸色字，两位数自动加宽；hover 时 `title` 显示“id + 控件名”。id 就是研发口头沟通时说的编号。
-8. 一条标注的内容只有一类时直接列出，不加 tab；有两类及以上才出 tab，默认选中第一类。tab 标题用完整类别名（如 `权限`）。
-9. 右下角常驻“本页 N 条备注”（N = 该页标注条数）：面板内先按页面标注的 `label` 起段、内联展开页面级标注（`data-pm-mark-page`）的全部内容，不跳转；随后逐条列出控件标注的数字 id 与控件名，点击直达对应浮窗的对应 tab；控件当前未渲染时仍可从面板读内容。不额外加“控件标注”这类分组标题。
+## 运行时缺口提示
+
+- **面板全量可读**：只要 `notes.md` 存在且解析完成，右下角「本页 N 条备注」面板中的 `N` 与列表必须涵盖当前页面的全部条目（包含页面级规则、折叠控件、未打开弹窗内控件、非当前角色/步骤隐藏控件以及模板暂缺锚点的控件），不得因当前未渲染而从面板消失。
+- **本地调试告警条件**：仅当 `location.hostname === 'localhost' || location.hostname === '127.0.0.1'` 或 URL 查询参数含 `?mark=1` 时，按当前页面汇总输出一条 `console.warn`，写明 `[页面名]` 及未命中 DOM 的 `(编号, 控件名, 锚点[, 容器])`；线上公开域名默认保持控制台静默。
+- **页面根缺失**：页面找不到 `[data-page]` 时整页跳过角标挂载，仅在调试模式下 `console.warn` 报告。
+- **组件缺口处理**：确认因模板共享组件未输出锚点导致无法挂标时，保持业务页面 `.jsx` 与共享组件只读不动，Mark 任务内只将缺失组件与字段/按钮名记入交付缺口清单；如需修改共享组件，必须另开 Prototype 维护任务并重跑一致性检查。
+
+## 角标浮窗交互
+
+1. 角标与浮窗以原生 DOM `position: fixed` 挂载到 `document.body`，不插进目标元素内部，不修改目标元素 class、属性或 DOM 结构；按视口裁剪只绘制进入当前可视区域的角标。
+2. 固定四层 `z-index` 与配色：虚线高亮框 `9994`、角标 `9995`、右下角索引 `9996`、浮窗 `9999`；主色 `#0e6e63`，纸底 `#faf7f1` / `#fdfbf7`，边框 `#e2dcd0`。
+3. 角标贴在所标控件右上角外侧（`top = max(4, rect.top - 8)`，`left = min(innerWidth - 26, rect.right - 8)`）；尺寸 `min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px`，两位数自动加宽；hover 时 `title` 显示「编号 控件名」，支持键盘 Tab 聚焦与 `Enter` / 空格键展开。
+4. 浮窗宽度 `420px`、最大高度 `min(70vh, 560px)`，由点击角标或面板条目打开；再点同一角标、点击页面空白、点关闭按钮 `×` 或按 `Esc` 关闭；同一时刻只开一个浮窗。
+5. 浮窗默认放在控件下方 `8px`、右缘贴近控件右缘；左侧或右侧越界自动水平纠偏，下方越界上翻到控件上方，仍不足时贴视口边缘 `8px` 留白，不溢出屏幕。
+6. 浮窗打开期间给对应目标控件叠加 `1.5px dashed #0e6e63` 高亮框（`pointer-events: none`），不拦截业务点击，并随页面滚动或尺寸变化更新框体坐标。
+7. 弹窗或抽屉打开时，只展示可见弹层内部控件的角标，遮罩下的页面角标同步隐藏；关闭弹层后自动恢复。
+8. 同一标注只有一类内容时直接列出条目，不渲染 tab；有两类及以上时渲染完整类别名 tab（默认选中第一类）。
+9. 右下角常驻「本页 N 条备注」按钮：展开后顶部先展示 `notes.md` 解析异常清单（如有，红字提醒），再内联展开全部 `page` 级条目内容，最后逐条列出当前页全部控件条目；点击当前已渲染控件直达定位浮窗并高亮控件，点击当前未渲染控件打开无高亮框的靠右下/居中阅读浮窗（或面板内展开），确保不切状态也能读完规范。
+
+## 交付两版
+
+同一个 `output/prototype/` 工程与同一个 Cloudflare Pages 地址承载评审版与正式交付版，无需复制两份代码或另建 URL：
+
+1. **评审版（无角标）**：
+   - 确认 `output/prototype/mark/notes.md` 不存在（若已生成可先移至项目根目录外或临时移除备份）。
+   - 双击 `output/prototype/原型工具.bat` 选 `1. 本地预览` 确认纯净无角标、控制台零报错，再选 `2. 上传到 Cloudflare` 部署评审地址（`.pages-upload` 镜像同步清除线上旧文件）。
+2. **交付版（带标注）**：
+   - 运行抽取脚本生成并补全 `output/prototype/mark/notes.md`（或放回备份文件），修改任何文字后刷新本地预览即可实时核对。
+   - 遍历全部页面、角色与弹层/折叠态检查无误后，再次运行 `原型工具.bat` 选 `2. 上传到 Cloudflare` 覆写发布同一项目，同 URL 即刻展示角标与备注面板。
+3. **过程文件隔离**：
+   - `原型工具.bat` 执行上传镜像整理时自动排除 `output/prototype/notes.todo.md` 等工具文件，防止草稿缺口清单发布到线上。
 
 ## 硬规则
 
-- 不反写 prd.md / Design 文件；`data-pm-mark` 的内部 id 只存在于 prototypemark 副本
-- 不修改 `output/prototype/`；只操作 `output/prototypemark/`
-- 不引入外部 CDN；标注组件全部本地实现
-- 备注文字只写在 `notes.md`；`notes.js` 是解析器，不手改、不在别处另存一份
-- `notes.md` 的编号必须与源码里的 `data-pm-mark` 一一对应，新增标注时两处同时写
-- 挂载只加两处：`App.jsx` 引入并渲染 `<MarkLayer />`，`main.jsx` 引入 `./styles/pm.css`；不改动其他结构
-- 类别名固定取 `口径`、`权限`、`流转`、`校验`、`结果`，不自创标题、不拼成“XX与XX”；没有内容的类别不出 tab
-- 不写画面可见内容、通用交互常识、背景叙述和重复的"验收判断"段
-- 不进入 review 链路；不生成 metadata
-- 高影响意见（缺失模块、错误状态、权限漏洞等）不直接修改 Prototype 或 Design，按"高影响反馈结构化输出约定"输出意见清单，建议用户通过 spm-fix 回写 Design
+- 不反写 `output/prd/prd.md` 或 Design 文件；`output/prototype/src/`、`vendor/` 与 `index.html` 不因逐页标注做业务修改。
+- 不在任何 `.jsx` 源码中写标注编号、注释属性或重复手写语义锚点；编号唯一存在于 `output/prototype/mark/notes.md`。
+- 不引入外部 CDN 或额外运行时依赖；旁挂实现唯一代码源为 `$BUNDLE/templates/prototype/mark/mark.js` 与 `mark.css`。
+- 备注正文只保存在 `output/prototype/mark/notes.md`；修改文字只改该文件，不在 JS 里另存一份。
+- 类别名固定取 `口径`、`权限`、`流转`、`校验`、`结果` 并按固定顺序排列，不自创标题、不拼成并列名称；无内容的类别不出 tab。
+- 不写画面可见内容、通用交互常识、业务背景与重复的「验收判断」段。
+- 不进入 Prototype Review 流程；发现高影响设计问题时不直接改写原型或设计，输出结构化意见清单交由 `spm-fix` 回写 Design。

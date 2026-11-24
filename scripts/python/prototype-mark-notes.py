@@ -2,13 +2,13 @@
 """从 Design 的字段表、操作表、页面展示行为行与导出模板节机械抽取 prototype mark 的 notes.md。
 
 只做确定性映射：设计内容 -> 五类内容 -> notes.md 条目。不做业务判断，不补写设计里没有的内容。
-设计里有、原型源码里没挂 data-pm-mark 的行，写进 notes.todo.md，交给 AI 或人决定补挂还是丢弃。
+在零构建旁挂模式下无需源码标注属性，脚本自动确定性分配并在重跑时保留既有编号；同页同控件名同锚点跨区块碰撞时自动附加第 4 段区块名。
 
 用法：
   python scripts/python/prototype-mark-notes.py <项目根> [--write] [--report x.json]
 
-  <项目根> 需包含 output/design/**/*.md 与 output/prototypemark/src
-  --write  写回 output/prototypemark/notes.md 与 notes.todo.md；缺省只打印报告
+  <项目根> 需包含 output/design/**/*.md（可选含 output/prototype/src 作参考）
+  --write  写回 output/prototype/mark/notes.md（如有缺口写回 output/prototype/notes.todo.md）；缺省只打印报告
 """
 
 from __future__ import annotations
@@ -92,6 +92,10 @@ ANCHOR_FIELD = "field"
 ANCHOR_ACTION = "action"
 ANCHOR_INPUT = "input"
 ANCHOR_PAGE = "page"
+INPUT_BLOCK_KEYWORDS = ("筛选", "查询", "表单", "要素", "录入")
+TABLE_BLOCK_SUFFIXES = ("列表", "明细", "记录", "轨迹", "结果", "视图", "矩阵", "表结构")
+INPUT_WIDGET_RE = re.compile(r"输入|下拉|选择|单选|多选|复选|开关|滑块|上传")
+READONLY_EDIT_RE = re.compile(r"^(?:只读|—|-|–|无)?$")
 
 # 导出模板的小节键 -> 类别。导出文件里的表头、明细列、固定值、文件名在页面上看不到，
 # 只能从设计读；「空值处理」是可断言的校验。
@@ -161,6 +165,8 @@ class Entry:
     label: str
     anchor: str
     page: str
+    block: str = ""
+    raw_block: str = ""
     cats: dict[str, list[str]] = field(default_factory=lambda: {c: [] for c in CATEGORIES})
     source: str = ""
     raw: list[str] = field(default_factory=list)
@@ -252,8 +258,21 @@ class Table:
     def anchor(self) -> str:
         if self.kind == "op":
             return ANCHOR_ACTION
-        # 筛选区的字段表在原型里是表单控件，其余字段表是列表列或展示字段。
-        return ANCHOR_INPUT if "筛选" in self.block else ANCHOR_FIELD
+        # 筛选/查询/表单/要素区块的字段表在原型里是表单控件，其余区块默认按列表列或展示字段处理。
+        return ANCHOR_INPUT if any(k in self.block for k in INPUT_BLOCK_KEYWORDS) else ANCHOR_FIELD
+
+    def row_anchor(self, row: dict[str, str]) -> str:
+        if self.kind == "op":
+            return ANCHOR_ACTION
+        if self.anchor == ANCHOR_INPUT:
+            return ANCHOR_INPUT
+        if self.block.endswith(TABLE_BLOCK_SUFFIXES):
+            return ANCHOR_FIELD
+        widget = row.get("交互方式", "").strip()
+        editable = row.get("输入与编辑规则", "").strip()
+        if INPUT_WIDGET_RE.search(widget) and not READONLY_EDIT_RE.match(editable) and "固化且只读" not in editable:
+            return ANCHOR_INPUT
+        return ANCHOR_FIELD
 
 
 @dataclass
@@ -409,71 +428,68 @@ def parse_design(text: str) -> Design:
 
 def scan_source_marks(
     src_dir: Path,
-) -> tuple[dict[tuple[str, str, str], str], dict[str, str], dict[str, Path], list[tuple[str, str, str]]]:
-    """扫原型源码，返回 ((页面, 控件名, 锚点) -> 编号, 页面名 -> 编号, 页面名 -> 源码文件, 全部标记)。
-
-    锚点按元素形态判断：列头（title 里的 span）-> field，Button -> action，其余表单控件 -> input。
-    页面取同文件里的 data-page，用于区分不同页面上的同名控件。
-    同一 (页面, 控件名) 只有一个编号时，也登记成不区分锚点的键，容忍源码把只读回显写成 input。
-    全部标记用于报「源码标了、设计没写」的编号，这类要么设计漏了，要么标记该删。
+) -> tuple[dict[str, Path], list[tuple[str, str, str]]]:
+    """可选参考扫描：从零构建原型 src/ 读取页面与源码文件映射，并检出残留的旧 data-pm-mark 属性。
     """
-    by_key: dict[tuple[str, str, str], str] = {}
-    by_label: dict[tuple[str, str], set[str]] = {}
-    by_page: dict[str, str] = {}
     page_files: dict[str, Path] = {}
-    all_marks: list[tuple[str, str, str]] = []
+    legacy_marks: list[tuple[str, str, str]] = []
     if not src_dir.exists():
-        return by_key, by_page, page_files, all_marks
+        return page_files, legacy_marks
 
-    mark_re = re.compile(r'data-pm-mark="(\d+)"')
-    label_re = re.compile(r'data-(?:field|operation)="([^"]+)"')
-    page_re = re.compile(r'data-page="([^"]+)"[^>]*?data-pm-mark-page="(\d+)"')
-    page_re_rev = re.compile(r'data-pm-mark-page="(\d+)"[^>]*?data-page="([^"]+)"')
+    mark_re = re.compile(r'data-pm-mark(?:-page)?="(\d+)"')
+    page_re = re.compile(r'data-page="([^"]+)"')
+    route_title_re = re.compile(r"""title:\s*['"]([^'"]+)['"]""")
 
     for path in src_dir.rglob("*"):
         if path.suffix not in (".jsx", ".js", ".tsx", ".ts"):
             continue
         text = path.read_text(encoding="utf-8", errors="ignore")
-        pages = [m.group(1) for m in page_re.finditer(text)] + [
-            m.group(2) for m in page_re_rev.finditer(text)
-        ]
+        pages = [m.group(1) for m in page_re.finditer(text)]
+        if path.name.startswith("routes."):
+            for m in route_title_re.finditer(text):
+                page_files.setdefault(m.group(1), path)
         file_page = pages[0] if pages else ""
-
         for m in page_re.finditer(text):
-            by_page.setdefault(m.group(1), m.group(2))
             page_files.setdefault(m.group(1), path)
-        for m in page_re_rev.finditer(text):
-            by_page.setdefault(m.group(2), m.group(1))
-            page_files.setdefault(m.group(2), path)
-
         for m in mark_re.finditer(text):
-            # 控件名写在编号前面（data-field="X" data-pm-mark="N"）；只往前看，
-            # 往后看会把下一个元素的控件名当成自己的，标记成「操作」这类错名。
-            window = text[max(0, m.start() - 260) : m.start()]
-            labels = label_re.findall(window)
-            if not labels:
-                window = text[m.end() : m.end() + 120]
-                labels = label_re.findall(window)
-            if not labels:
+            legacy_marks.append((file_page or str(path.name), m.group(0), m.group(1)))
+    return page_files, legacy_marks
+
+
+def parse_existing_notes(
+    notes_path: Path,
+) -> tuple[dict[tuple[str, str, str, str], int], dict[tuple[str, str, str], int], set[int]]:
+    """解析既有 mark/notes.md，用于重跑时保留稳定编号。"""
+    exact_ids: dict[tuple[str, str, str, str], int] = {}
+    by_triple: dict[tuple[str, str, str], list[int]] = {}
+    reserved_ids: set[int] = set()
+    if not notes_path.is_file():
+        return exact_ids, {}, reserved_ids
+
+    raw = notes_path.read_text(encoding="utf-8", errors="ignore")
+    cleaned = re.sub(r"<!--[\s\S]*?-->", "", raw.replace("\r\n", "\n"))
+    current_page = ""
+    header_re = re.compile(r"^(\d+)\s+(.+?)\s+(field|input|action|page)(?:\s+(.+))?$")
+    for raw_line in cleaned.split("\n"):
+        line = raw_line.strip()
+        if line.startswith("# "):
+            current_page = line[2:].strip()
+        elif line.startswith("## ") and current_page:
+            m = header_re.match(line[3:].strip())
+            if not m:
                 continue
-            label = labels[-1]
-            head = text[max(0, m.start() - 400) : m.start()]
-            if re.search(r"title:\s*<span[^>]*$", head):
-                anchor = ANCHOR_FIELD
-            elif re.search(r"<Button[^>]*$", head):
-                anchor = ANCHOR_ACTION
-            else:
-                anchor = ANCHOR_INPUT
-            if file_page:
-                by_key.setdefault((file_page, label, anchor), m.group(1))
-                by_label.setdefault((file_page, label), set()).add(m.group(1))
-                all_marks.append((file_page, label, m.group(1)))
-    for (page, label), ids in by_label.items():
-        if len(ids) == 1:
-            only = next(iter(ids))
-            for anchor in (ANCHOR_FIELD, ANCHOR_INPUT, ANCHOR_ACTION):
-                by_key.setdefault((page, label, anchor), only)
-    return by_key, by_page, page_files, all_marks
+            mid = int(m.group(1))
+            if mid <= 0:
+                continue
+            label = m.group(2).strip()
+            anchor = m.group(3)
+            block = (m.group(4) or "").strip()
+            reserved_ids.add(mid)
+            exact_ids.setdefault((current_page, label, anchor, block), mid)
+            by_triple.setdefault((current_page, label, anchor), []).append(mid)
+
+    triple_ids = {k: ids[0] for k, ids in by_triple.items() if len(ids) == 1}
+    return exact_ids, triple_ids, reserved_ids
 
 
 def classify_rule_line(line: str) -> str:
@@ -534,25 +550,28 @@ def pick_rule_page(
 
 def build(
     design: Design,
-    label_to_id: dict[tuple[str, str, str], str],
-    page_to_id: dict[str, str],
-    all_marks: list[tuple[str, str, str]] | None = None,
+    existing_exact: dict[tuple[str, str, str, str], int] | None = None,
+    existing_triple: dict[tuple[str, str, str], int] | None = None,
+    reserved_ids: set[int] | None = None,
+    legacy_marks: list[tuple[str, str, str]] | None = None,
 ) -> tuple[list[Entry], list[Entry], list[str], list[str], list[str]]:
-    """返回 (能落位的条目, 设计有但源码没挂的条目, 警告, 页面名, 源码标了但设计没写的标记)。"""
+    """返回 (能落位的条目, 无法落位的待确认条目, 警告, 页面名, 源码残留旧标记)。"""
     tables, rules = design.tables, design.rules
     placed: list[Entry] = []
     missing: list[Entry] = []
     warnings: list[str] = []
     merged: dict[tuple[str, str, str, str], Entry] = {}
-    used: dict[int, str] = {}
+    exact_map = existing_exact or {}
+    triple_map = existing_triple or {}
+    used_ids: set[int] = set()
 
     for table in tables:
         col_map = FIELD_COLUMNS if table.kind == "field" else OP_COLUMNS
-        anchor = table.anchor
         for row in table.rows:
             label = (row.get("字段名称") or row.get("操作") or "").strip()
             if not label:
                 continue
+            anchor = table.row_anchor(row)
             key = (table.page, table.block, label, anchor)
             entry = merged.get(key)
             if entry is None:
@@ -561,6 +580,7 @@ def build(
                     label=label,
                     anchor=anchor,
                     page=table.page,
+                    raw_block=table.block,
                     source=f"L{table.line} {table.block}",
                 )
                 merged[key] = entry
@@ -610,31 +630,7 @@ def build(
             for item in items:
                 entry.add(cat, item)
 
-    # 页面展示行为（默认排序、分页大小、筛选是否保留）只写在设计里，画面上看不出是固定还是可配。
-    # 它属于页面级条目，等页面条目建好后再并进去。
-
-    for entry in merged.values():
-        if entry.is_empty():
-            if entry.only_generic():
-                # 查询/重置/查看/编辑这类每个列表都一样的操作，不必逐页标注。
-                continue
-            warnings.append(f"{entry.page} / {entry.label}：只有画面可见描述，抽取后无内容（{entry.source}）")
-            continue
-        mid = label_to_id.get((entry.page, entry.label, entry.anchor))
-        if mid is None:
-            missing.append(entry)
-            continue
-        mid_int = int(mid)
-        if mid_int in used:
-            warnings.append(
-                f"{entry.page} / {entry.label}：编号 {mid} 已被「{used[mid_int]}」占用，本条跳过（{entry.source}）"
-            )
-            continue
-        used[mid_int] = f"{entry.page} / {entry.label}"
-        entry.id = mid_int
-        placed.append(entry)
-
-    page_names = sorted({t.page for t in tables if t.page})
+    page_names = list(dict.fromkeys([t.page for t in tables if t.page] + [p for p in design.display if p]))
     page_words: dict[str, set[str]] = {}
     for table in tables:
         bucket = page_words.setdefault(table.page, set())
@@ -642,29 +638,9 @@ def build(
         for row in table.rows:
             bucket.add((row.get("字段名称") or row.get("操作") or "").strip())
 
-    # 操作名 -> 出现它的页面集合；只有独占某一页的操作名才用来判断规则归属。
-    op_pages: dict[str, set[str]] = {}
-    for table in tables:
-        if table.kind != "op":
-            continue
-        for row in table.rows:
-            op = (row.get("操作") or "").strip()
-            if op:
-                op_pages.setdefault(op, set()).add(table.page)
-    op_owner = {op: next(iter(pages)) for op, pages in op_pages.items() if len(pages) == 1}
-
     page_entries: dict[str, Entry] = {}
     for name in page_names:
-        pid = page_to_id.get(name)
-        if pid is None:
-            warnings.append(f"页面「{name}」在源码里没有 data-pm-mark-page，页面级规则无处落")
-            continue
-        mid_int = int(pid)
-        if mid_int in used:
-            warnings.append(f"页面「{name}」的编号 {pid} 已被「{used[mid_int]}」占用，页面级条目跳过")
-            continue
-        used[mid_int] = f"{name}（页面）"
-        page_entries[name] = Entry(id=mid_int, label=name, anchor=ANCHOR_PAGE, page=name, source="页面规则")
+        page_entries[name] = Entry(id=0, label=name, anchor=ANCHOR_PAGE, page=name, source="页面规则")
 
     # 页面展示行为（默认排序、每页条数、筛选是否保留）只写在设计里，画面上看不出是固定还是可配。
     for name, clauses in design.display.items():
@@ -694,7 +670,7 @@ def build(
                 continue
             if op_clean in title_clean or title_clean in op_clean:
                 found = by_target.get((target, op, ANCHOR_ACTION))
-                if found is not None and found.id:
+                if found is not None and not found.only_generic() and not found.is_empty():
                     action_entry = found
                     break
         page_labels = sorted(
@@ -725,37 +701,82 @@ def build(
             hit = [label for label in page_labels if len(label) >= 4 and label in text]
             # 「服务区分摊金额」里也含「分摊金额」：只留最长的那个，避免一条规则同时命中父子标签。
             hit = [h for h in hit if not any(h != o and h in o for o in hit)]
-            targets = [e for e in placed if e.page == target and e.label in hit]
+            targets = [e for e in merged.values() if e.page == target and e.label in hit and not e.is_empty()]
             if len(hit) == 1 and targets and text.find(hit[0]) <= 12:
                 targets[0].add(cat, text)
                 continue
             page_entries[target].add(cat, text)
 
-    for name in page_names:
-        e = page_entries.get(name)
-        if e and not e.is_empty():
-            placed.append(e)
-        elif e is None:
-            # 有 data-pm-mark-page 但没有规则归属它：角标不会渲染，得知道为什么。
-            warnings.append(f"页面「{name}」没有归属它的规则，页面级备注为空")
+    surviving_controls: list[Entry] = []
+    for entry in merged.values():
+        if entry.is_empty():
+            if entry.only_generic():
+                # 查询/重置/查看/编辑这类每个列表都一样的操作，不必逐页标注。
+                continue
+            warnings.append(f"{entry.page} / {entry.label}：只有画面可见描述，抽取后无内容（{entry.source}）")
+            continue
+        if not entry.page:
+            missing.append(entry)
+            continue
+        surviving_controls.append(entry)
 
-    # 源码标了、设计表格里没有对应行的编号：要么设计漏写，要么这个标记该删。
-    designed = {(e.page, e.label) for e in placed} | {(e.page, e.label) for e in missing}
-    designed |= {(t.page, (row.get("字段名称") or row.get("操作") or "").strip()) for t in tables for row in t.rows}
+    # 同页同控件名同锚点跨多个不同区块碰撞时，自动附加第 4 段区块名。
+    collision_groups: dict[tuple[str, str, str], list[Entry]] = {}
+    for entry in surviving_controls:
+        collision_groups.setdefault((entry.page, entry.label, entry.anchor), []).append(entry)
+    for group in collision_groups.values():
+        distinct_blocks = {e.raw_block for e in group if e.raw_block}
+        if len(group) > 1 and len(distinct_blocks) > 1:
+            for e in group:
+                if e.raw_block:
+                    e.block = e.raw_block
+
+    ordered_entries: list[Entry] = []
+    for name in page_names:
+        pe = page_entries.get(name)
+        if pe and not pe.is_empty():
+            ordered_entries.append(pe)
+        for entry in surviving_controls:
+            if entry.page == name:
+                ordered_entries.append(entry)
+
+    # 第一遍：优先保留既有 mark/notes.md 中的稳定编号
+    for entry in ordered_entries:
+        cand = exact_map.get((entry.page, entry.label, entry.anchor, entry.block))
+        if cand is None:
+            cand = triple_map.get((entry.page, entry.label, entry.anchor))
+        if cand is not None and cand not in used_ids:
+            entry.id = cand
+            used_ids.add(cand)
+
+    # 第二遍：为新增条目分配递增编号（不复用既有笔记已占用的历史编号）
+    all_taken = used_ids | (reserved_ids or set())
+    next_id = max(all_taken, default=0) + 1
+    for entry in ordered_entries:
+        if entry.id == 0:
+            while next_id in all_taken:
+                next_id += 1
+            entry.id = next_id
+            used_ids.add(next_id)
+            all_taken.add(next_id)
+            next_id += 1
+        placed.append(entry)
+
     stray: list[str] = []
-    for page, label, mid in all_marks or []:
-        if (page, label) not in designed:
-            stray.append(f"{page} / {label}：源码标了 {mid}，设计里没有这一行")
+    for where, attr, mid in legacy_marks or []:
+        stray.append(f"{where}：源码仍残留旧属性 {attr}，旁挂模式下应移除")
     return placed, missing, warnings, page_names, stray
 
 
 def render(entries: list[Entry]) -> str:
-    order = {name: i for i, name in enumerate(sorted({e.page for e in entries}))}
+    order: dict[str, int] = {}
+    for e in entries:
+        order.setdefault(e.page, len(order))
     entries = sorted(entries, key=lambda e: (order[e.page], e.id))
 
     out = [
-        "<!-- 备注文字都在这个文件里改，保存后原型自动刷新。",
-        "     格式：# 页面名 / ## 编号 控件名 锚点 / ### 类别 / - 一条内容",
+        "<!-- 备注文字都在这个文件里改，保存后刷新原型即见。",
+        "     格式：# 页面名 / ## 编号 控件名 锚点 [区块或弹窗名] / ### 类别 / - 一条内容",
         "     锚点取 field（字段与列）、input（表单控件）、action（按钮操作）、page（页面规则）。",
         "     类别只能取：口径、权限、流转、校验、结果。",
         "     由 scripts/python/prototype-mark-notes.py 从 Design 字段表与操作表抽取，可重新生成。 -->",
@@ -767,7 +788,8 @@ def render(entries: list[Entry]) -> str:
             current = e.page
             out.append(f"# {current}")
             out.append("")
-        out.append(f"## {e.id} {e.label} {e.anchor}")
+        heading = f"## {e.id} {e.label} {e.anchor}" + (f" {e.block}" if e.block else "")
+        out.append(heading)
         out.append("")
         for cat in CATEGORIES:
             items = e.cats[cat]
@@ -784,9 +806,8 @@ def render_todo(missing: list[Entry], page_files: dict[str, Path], root: Path) -
     if not missing:
         return ""
     out = [
-        "<!-- 设计里有内容、但原型源码里没挂 data-pm-mark 的行。",
-        "     补挂：在对应元素上加 data-field/data-operation + data-pm-mark=\"编号\"，再把这段挪进 notes.md。",
-        "     不补：删掉这段，并在设计里说明该行不需要在原型上体现。 -->",
+        "<!-- 无法自动归属页面的 Design 备注条目（旁挂模式无需在原型源码添加属性）。",
+        "     处理：在对应页面补齐页面标题后重跑脚本，或手动补入 output/prototype/mark/notes.md。 -->",
         "",
     ]
     current = None
@@ -844,8 +865,17 @@ def main() -> int:
 
     text = design_path.read_text(encoding="utf-8", errors="ignore")
     design = parse_design(text)
-    label_to_id, page_to_id, page_files, all_marks = scan_source_marks(root / "output" / "prototypemark" / "src")
-    placed, missing, warnings, page_names, stray = build(design, label_to_id, page_to_id, all_marks)
+    notes_out = root / "output" / "prototype" / "mark" / "notes.md"
+    todo_out = root / "output" / "prototype" / "notes.todo.md"
+    page_files, legacy_marks = scan_source_marks(root / "output" / "prototype" / "src")
+    exact_ids, triple_ids, reserved_ids = parse_existing_notes(notes_out)
+    placed, missing, warnings, page_names, stray = build(
+        design,
+        existing_exact=exact_ids,
+        existing_triple=triple_ids,
+        reserved_ids=reserved_ids,
+        legacy_marks=legacy_marks,
+    )
     tables, rules = design.tables, design.rules
 
     cells = sum(len(e.cats[c]) for e in placed for c in CATEGORIES)
@@ -859,7 +889,7 @@ def main() -> int:
     for cat in CATEGORIES:
         print(f"  {cat}: {sum(len(e.cats[cat]) for e in placed)}")
     if missing:
-        print(f"\n设计有、源码没挂 {len(missing)} 条（写入 notes.todo.md）：")
+        print(f"\n无法自动归属 {len(missing)} 条（写入 notes.todo.md）：")
         for e in sorted(missing, key=lambda x: (x.page, x.label)):
             print(f"  - {e.page} / {e.label}（{e.anchor}，{e.source}）")
     if warnings:
@@ -867,7 +897,7 @@ def main() -> int:
         for w in warnings:
             print("  -", w)
     if stray:
-        print(f"\n源码标了、设计没写 {len(stray)} 处（补设计，或删掉源码里的标记）：")
+        print(f"\n检测到旧源码标记 {len(stray)} 处（建议清理）：")
         for s in sorted(stray):
             print("  -", s)
 
@@ -889,17 +919,17 @@ def main() -> int:
             encoding="utf-8",
         )
     if args.write:
-        out = root / "output" / "prototypemark" / "notes.md"
-        out.write_text(render(placed), encoding="utf-8", newline="\n")
-        todo = root / "output" / "prototypemark" / "notes.todo.md"
+        notes_out.parent.mkdir(parents=True, exist_ok=True)
+        notes_out.write_text(render(placed), encoding="utf-8", newline="\n")
+        todo_out.parent.mkdir(parents=True, exist_ok=True)
         body = render_todo(missing, page_files, root)
         if body:
-            todo.write_text(body, encoding="utf-8", newline="\n")
-        elif todo.exists():
-            todo.unlink()
-        print(f"\n已写入 {out}")
+            todo_out.write_text(body, encoding="utf-8", newline="\n")
+        elif todo_out.exists():
+            todo_out.unlink()
+        print(f"\n已写入 {notes_out}")
         if body:
-            print(f"已写入 {todo}")
+            print(f"已写入 {todo_out}")
     return 0
 
 

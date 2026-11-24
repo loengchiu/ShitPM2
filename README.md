@@ -110,6 +110,6 @@ python scripts/python/shitpm-host.py install --host agents
 | spm-design-review | 设计独立审查，提供第二意见挑出逻辑盲区 |
 | spm-prd-review | PRD 独立审查，检查场景覆盖、业务闭环与规则落地 |
 | spm-prototype-review | 原型独立审查，检查工程规范、路由与设计一致性 |
-| spm-prototype-mark | 原型标注，为原型副本叠加可交互的审阅说明弹窗 |
+| spm-prototype-mark | 原型标注，为已有原型旁挂 `mark/notes.md` 叠加交互规格浮窗 |
 
 软件工程的本质是严密与自洽。ShitPM 不做虚无飘渺的魔法承诺，而是把事实源、状态机和工程闭环扎扎实实落地，把机械繁琐的对账与格式劳动交给工具，把真正的业务思考与方案决断留给产品经理。

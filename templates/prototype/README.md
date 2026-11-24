@@ -19,4 +19,6 @@
 - `src/workflow.js`：状态机状态标签与流转动作配置
 - `src/modules/`：业务页面模块（直接编写 `.jsx`，保存即生效）
 - `src/shared/devcheck.js`：本地预览期 DOM 规则自检（仅 `localhost`/`127.0.0.1` 或 `?devcheck=1` 激活）
+- `mark/`：旁挂规格标注运行时（`mark.js` + `mark.css`）；存在 `mark/notes.md` 时自动显示规格角标与面板，缺失时静默不加载
+- `notes.todo.md`：标注抽取缺口清单（供本地补写核对，`原型工具.bat` 上传时自动排除）
 - `wrangler.toml`：由 AI 在用户确认项目名后生成（`name = "..."`）

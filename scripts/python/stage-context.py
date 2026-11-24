@@ -355,7 +355,7 @@ def build_available_actions(
         actions.append({
             "action": "spm-prototype-mark",
             "available": True,
-            "reason": "生成原型无法直接展示的实现/验收规格，不修改原始 Prototype。",
+            "reason": "旁挂生成原型无法直接展示的实现/验收规格（写入 output/prototype/mark/notes.md，不修改原型源码）。",
             **recommend_model_for_action("spm-prototype-mark"),
         })
     else:

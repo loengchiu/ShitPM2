@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""prototype-mark-notes.py 回归测试：用最小夹具验证「设计表格 -> notes.md」的抽取规则。
+"""prototype-mark-notes.py 回归测试：用最小夹具验证零构建旁挂模式下「设计表格 -> mark/notes.md」的抽取规则。
 
-不依赖任何真实项目：临时目录里造一份 Design（字段表/操作表/规则）和一份原型源码
-（带 data-pm-mark 的 jsx），跑脚本，断言生成结果。
+不依赖任何真实项目：临时目录里造一份 Design（字段表/操作表/规则）和零标注属性的原型源码，
+验证零属性抽取、类别映射、噪音过滤、规则归属、跨次编号保留与第 4 段区块名消歧。
 """
 
 import re
@@ -110,18 +110,17 @@ DESIGN = """# 测试模块设计
 BILL_LIST = """
 export default function BillList() {
   return (
-    <div data-page="测试账单" data-pm-mark-page="1">
-      <Form.Item name="year" label="年度" data-field="年度" data-pm-mark="2" />
-      <Form.Item name="area" label="区域" data-field="区域" data-pm-mark="3" />
-      <Table columns={[
-        { title: <span data-field="清运商户名称" data-pm-mark="4">清运商户名称</span> },
-        { title: <span data-field="服务区分摊金额" data-pm-mark="5">服务区分摊金额</span> },
-        { title: <span data-field="状态" data-pm-mark="6">状态</span> },
-        { title: <span data-field="操作" data-pm-mark="7">操作</span> },
+    <>
+      <QueryCard items={[{ name: 'year', label: '年度' }, { name: 'area', label: '区域' }]} />
+      <DataTable columns={[
+        { title: '清运商户名称', field: '清运商户名称' },
+        { title: '服务区分摊金额', field: '服务区分摊金额' },
+        { title: '状态', field: '状态' },
+        { title: '提交时间', field: '提交时间' },
       ]} />
-      <Button type="primary" data-operation="批量通过" data-pm-mark="8">批量通过</Button>
-      <Button data-operation="查询" data-pm-mark="9">查询</Button>
-    </div>
+      <Button type="primary">批量通过</Button>
+      <Button>查询</Button>
+    </>
   );
 }
 """
@@ -129,13 +128,20 @@ export default function BillList() {
 BILL_DETAIL = """
 export default function BillDetail() {
   return (
-    <div data-page="测试账单详情" data-pm-mark-page="10">
-      <InputNumber data-field="清运总费用" data-pm-mark="11" />
-      <Button type="primary" data-operation="提交审批" data-pm-mark="12">提交审批</Button>
-      <Button data-operation="导出门店账单" data-pm-mark="13">导出门店账单</Button>
-    </div>
+    <>
+      <DetailList title="账单信息" items={[{ label: '清运总费用', value: '14,500.00' }]} />
+      <Button type="primary">提交审批</Button>
+      <Button>导出门店账单</Button>
+    </>
   );
 }
+"""
+
+ROUTES = """
+export const routes = [
+  { path: '/list', title: '测试账单', component: BillList, menu: true },
+  { path: '/detail', title: '测试账单详情', component: BillDetail, menu: false },
+];
 """
 
 
@@ -144,8 +150,9 @@ def make_project(root: Path) -> None:
     design.parent.mkdir(parents=True, exist_ok=True)
     design.write_text(DESIGN, encoding="utf-8")
 
-    src = root / "output" / "prototypemark" / "src" / "modules" / "test"
+    src = root / "output" / "prototype" / "src" / "modules" / "test"
     src.mkdir(parents=True, exist_ok=True)
+    (root / "output" / "prototype" / "src" / "routes.jsx").write_text(ROUTES, encoding="utf-8")
     (src / "BillList.jsx").write_text(BILL_LIST, encoding="utf-8")
     (src / "BillDetail.jsx").write_text(BILL_DETAIL, encoding="utf-8")
 
@@ -155,12 +162,23 @@ def run(root: Path, *extra: str) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
 
 
-def entry(notes: str, num: str) -> str:
-    m = re.search(rf"(?m)^## {num} .*$", notes)
-    assert m, f"notes.md 里没有编号 {num} 的条目"
+def entry_for(notes: str, page: str, label: str, anchor: str, block: str = "") -> str:
+    page_m = re.search(rf"(?m)^# {re.escape(page)}\s*$", notes)
+    assert page_m, f"notes.md 里没有页面 {page}"
+    next_page = re.search(r"(?m)^# ", notes[page_m.end() :])
+    section = notes[page_m.end() : page_m.end() + next_page.start()] if next_page else notes[page_m.end() :]
+    suffix = rf" {re.escape(block)}" if block else ""
+    m = re.search(rf"(?m)^## (\d+) {re.escape(label)} {re.escape(anchor)}{suffix}\s*$", section)
+    assert m, f"页面 {page} 里没有 {label} {anchor}{(' ' + block) if block else ''}:\n{section}"
     start = m.start()
-    end = notes.find("\n## ", start + 5)
-    return notes[start : end if end > 0 else None]
+    end = section.find("\n## ", start + 5)
+    return section[start : end if end > 0 else None]
+
+
+def header_id(entry_text: str) -> int:
+    m = re.match(r"^## (\d+) ", entry_text)
+    assert m, entry_text
+    return int(m.group(1))
 
 
 def test_writes_notes_and_todo():
@@ -170,17 +188,21 @@ def test_writes_notes_and_todo():
         res = run(root, "--write")
         assert res.returncode == 0, f"{res.stdout}\n{res.stderr}"
 
-        notes_path = root / "output" / "prototypemark" / "notes.md"
+        notes_path = root / "output" / "prototype" / "mark" / "notes.md"
         assert notes_path.exists(), "没生成 notes.md"
         notes = notes_path.read_text(encoding="utf-8")
+        todo_path = root / "output" / "prototype" / "notes.todo.md"
+        assert not todo_path.exists(), "零属性正常条目不应被打进 notes.todo.md"
 
-        # 页面级条目编号取自 data-pm-mark-page。
-        assert "## 1 测试账单 page" in notes
-        assert "## 10 测试账单详情 page" in notes
-        # 控件级条目编号取自源码。
-        assert "## 2 年度 input" in notes
-        assert "## 5 服务区分摊金额 field" in notes
-        assert "## 8 批量通过 action" in notes
+        # 零属性下确定性分配连续正整数编号，并产出 page/input/field/action 四类锚点
+        p1 = entry_for(notes, "测试账单", "测试账单", "page")
+        p2 = entry_for(notes, "测试账单详情", "测试账单详情", "page")
+        y = entry_for(notes, "测试账单", "年度", "input")
+        amt = entry_for(notes, "测试账单", "服务区分摊金额", "field")
+        submit_time = entry_for(notes, "测试账单", "提交时间", "field")
+        batch = entry_for(notes, "测试账单", "批量通过", "action")
+        assert header_id(p1) == 1
+        assert header_id(y) < header_id(amt) < header_id(submit_time) < header_id(batch) < header_id(p2)
     print("test_writes_notes_and_todo: PASS")
 
 def test_category_mapping():
@@ -188,10 +210,10 @@ def test_category_mapping():
         root = Path(tmp)
         make_project(root)
         run(root, "--write")
-        notes = (root / "output" / "prototypemark" / "notes.md").read_text(encoding="utf-8")
+        notes = (root / "output" / "prototype" / "mark" / "notes.md").read_text(encoding="utf-8")
 
         # 展示条件/输入与编辑规则 -> 权限
-        year = entry(notes, "2")
+        year = entry_for(notes, "测试账单", "年度", "input")
         assert "### 权限" in year and "仅服务区管理员可见" in year, year
         # 取值与默认规则 -> 口径；默认值保留（解释首屏为什么是这个值）
         assert "### 口径" in year and "季度切换后年度不自动改" in year, year
@@ -200,7 +222,7 @@ def test_category_mapping():
         assert "### 校验" not in year, year
 
         # 操作表：适用角色 -> 权限，失败与恢复 -> 结果
-        op = entry(notes, "8")
+        op = entry_for(notes, "测试账单", "批量通过", "action")
         assert "### 权限" in op and "区域管理员" in op, op
         assert "### 结果" in op and "不可用" in op, op
         # 「留在当前页面」是噪音
@@ -213,16 +235,16 @@ def test_noise_filtered():
         root = Path(tmp)
         make_project(root)
         run(root, "--write")
-        notes = (root / "output" / "prototypemark" / "notes.md").read_text(encoding="utf-8")
+        notes = (root / "output" / "prototype" / "mark" / "notes.md").read_text(encoding="utf-8")
 
         # 只读/文本/始终展示/空值占位/全局格式约定都不进 notes。
         for noise in ("始终展示", "为空显示", "保留 2 位小数", "只读", "下拉选择", "标签"):
             assert noise not in notes, f"噪音「{noise}」没被过滤：\n{notes}"
 
         # 查询是列表页通用操作，整条不出。
-        assert "## 9 " not in notes
-        # 区域抽取后无内容，进 todo 不进 notes。
-        assert "## 3 " not in notes
+        assert " 查询 action" not in notes
+        # 区域抽取后无内容，不进 notes。
+        assert " 区域 input" not in notes
     print("test_noise_filtered: PASS")
 
 
@@ -231,41 +253,113 @@ def test_rule_distribution():
         root = Path(tmp)
         make_project(root)
         run(root, "--write")
-        notes = (root / "output" / "prototypemark" / "notes.md").read_text(encoding="utf-8")
+        notes = (root / "output" / "prototype" / "mark" / "notes.md").read_text(encoding="utf-8")
 
         # 规则 1 以字段名开头的行落到该字段条目。
-        amount = entry(notes, "5")
+        amount = entry_for(notes, "测试账单", "服务区分摊金额", "field")
         assert "A_s = T - A_m" in amount, amount
         # 规则 2 有独占操作名「批量通过」，整条落到那个按钮条目上，不进页面级、也不进详情页。
-        button = entry(notes, "8")
+        button = entry_for(notes, "测试账单", "批量通过", "action")
         assert "勾选待区域审批账单" in button, button
-        list_page = entry(notes, "1")
+        list_page = entry_for(notes, "测试账单", "测试账单", "page")
         assert "勾选待区域审批账单" not in list_page, list_page
-        detail_page = entry(notes, "10")
+        detail_page = entry_for(notes, "测试账单详情", "测试账单详情", "page")
         assert "批量通过" not in detail_page, detail_page
         # 计算示例不写进备注。
         assert "14,500.00 元" not in notes
     print("test_rule_distribution: PASS")
 
 
-def test_todo_reports_gaps():
+def test_zero_attrs_and_warnings():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         make_project(root)
         res = run(root, "--write")
-        todo_path = root / "output" / "prototypemark" / "notes.todo.md"
-        assert todo_path.exists(), "有缺口却没生成 notes.todo.md"
-        todo = todo_path.read_text(encoding="utf-8")
+        assert res.returncode == 0, f"{res.stdout}\n{res.stderr}"
+        notes = (root / "output" / "prototype" / "mark" / "notes.md").read_text(encoding="utf-8")
+        todo_path = root / "output" / "prototype" / "notes.todo.md"
+        assert not todo_path.exists()
+        # 提交时间无需源码属性即可落位 notes.md；只有画面描述的「区域」在标准输出告警。
+        assert "已提交后展示" in entry_for(notes, "测试账单", "提交时间", "field")
+        assert "区域" in res.stdout, res.stdout
+        # 即使没有 src 目录也应稳定产出 notes.md。
+        root2 = Path(tmp) / "nosrc"
+        design2 = root2 / "output" / "design" / "模块设计" / "测试模块" / "测试模块.md"
+        design2.parent.mkdir(parents=True, exist_ok=True)
+        design2.write_text(DESIGN, encoding="utf-8")
+        res2 = run(root2, "--write")
+        assert res2.returncode == 0
+        assert (root2 / "output" / "prototype" / "mark" / "notes.md").read_text(encoding="utf-8") == notes
+    print("test_zero_attrs_and_warnings: PASS")
 
-        # 设计有内容、源码没挂的行（提交时间在设计里，源码没标）。
-        assert "提交时间" in todo, todo
-        # 源码标了、设计没写的编号，报在标准输出里。
-        assert "源码标了 7" in res.stdout, res.stdout
-        # 页面标题后带源码相对路径，方便直接去改。
-        assert "BillList.jsx" in todo, todo
-        # 抽完没内容的行，带上设计原文，方便判断要不要补挂。
-        assert "设计原文" in todo or "区域" in res.stdout, todo
-    print("test_todo_reports_gaps: PASS")
+
+def test_id_preservation_across_reruns():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        make_project(root)
+        run(root, "--write")
+        notes_path = root / "output" / "prototype" / "mark" / "notes.md"
+        first_notes = notes_path.read_text(encoding="utf-8")
+        batch_id_1 = header_id(entry_for(first_notes, "测试账单", "批量通过", "action"))
+        export_id_1 = header_id(entry_for(first_notes, "测试账单详情", "导出门店账单", "action"))
+
+        # 在第一页中间插入新字段并删除「提交时间」后重跑：既有编号保持不变，新增编号顺延递增，不复用已删编号
+        submit_id_1 = header_id(entry_for(first_notes, "测试账单", "提交时间", "field"))
+        design_path = root / "output" / "design" / "模块设计" / "测试模块" / "测试模块.md"
+        updated = DESIGN.replace(
+            "| 提交时间 | 账单提交时间 | 账单 | 已提交后展示 | 只读 | — | 日期时间 | — |",
+            "| 账单备注 | 账单附加说明 | 账单 | 始终展示 | 只读 | 默认截取前 20 字 | 文本 | 超过 200 字截断 |",
+        )
+        design_path.write_text(updated, encoding="utf-8")
+        run(root, "--write")
+        second_notes = notes_path.read_text(encoding="utf-8")
+        assert header_id(entry_for(second_notes, "测试账单", "批量通过", "action")) == batch_id_1
+        assert header_id(entry_for(second_notes, "测试账单详情", "导出门店账单", "action")) == export_id_1
+        new_remark_id = header_id(entry_for(second_notes, "测试账单", "账单备注", "field"))
+        assert new_remark_id > export_id_1 and new_remark_id != submit_id_1
+    print("test_id_preservation_across_reruns: PASS")
+
+
+def test_fourth_segment_disambiguation():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        make_project(root)
+        design_path = root / "output" / "design" / "模块设计" / "测试模块" / "测试模块.md"
+        extra_block = "\n".join([
+            "#### 区块：新增账单弹窗",
+            "",
+            "##### 字段表",
+            "",
+            "| 字段名称 | 业务含义 | 字段来源 | 展示条件 | 输入与编辑规则 | 取值与默认规则 | 交互方式 | 校验与反馈 |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- |",
+            "| 服务区分摊金额 | 新增弹窗中的服务区金额 | 账单 | 始终展示 | 可编辑 | 默认带出 0.00 | 金额 | 必填且大于 0 |",
+            "",
+            "### 页面：测试账单详情",
+        ])
+        collision_design = DESIGN.replace("### 页面：测试账单详情", extra_block)
+        design_path.write_text(collision_design, encoding="utf-8")
+        run(root, "--write")
+        notes = (root / "output" / "prototype" / "mark" / "notes.md").read_text(encoding="utf-8")
+        b1 = entry_for(notes, "测试账单", "服务区分摊金额", "field", "账单列表")
+        b2 = entry_for(notes, "测试账单", "服务区分摊金额", "field", "新增账单弹窗")
+        assert header_id(b1) != header_id(b2)
+        assert "A_s = T - A_m" in b1
+        assert "默认带出 0.00" in b2
+        # 未碰撞条目不带多余第 4 段
+        assert re.search(r"(?m)^## \d+ 状态 field\s*$", notes)
+    print("test_fourth_segment_disambiguation: PASS")
+
+
+def test_legacy_attr_warning():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        make_project(root)
+        legacy = root / "output" / "prototype" / "src" / "modules" / "test" / "Legacy.jsx"
+        legacy.write_text('<Button data-operation="作废" data-pm-mark="99">作废</Button>', encoding="utf-8")
+        res = run(root)
+        assert res.returncode == 0
+        assert "data-pm-mark" in res.stdout, res.stdout
+    print("test_legacy_attr_warning: PASS")
 
 
 def test_report_mode_writes_nothing():
@@ -275,7 +369,7 @@ def test_report_mode_writes_nothing():
         res = run(root)
         assert res.returncode == 0, f"{res.stdout}\n{res.stderr}"
         assert "落位条目" in res.stdout
-        assert not (root / "output" / "prototypemark" / "notes.md").exists()
+        assert not (root / "output" / "prototype" / "mark" / "notes.md").exists()
     print("test_report_mode_writes_nothing: PASS")
 
 
@@ -291,15 +385,15 @@ def test_display_behavior_into_page():
         root = Path(tmp)
         make_project(root)
         run(root, "--write")
-        notes = (root / "output" / "prototypemark" / "notes.md").read_text(encoding="utf-8")
+        notes = (root / "output" / "prototype" / "mark" / "notes.md").read_text(encoding="utf-8")
 
         # 「- 页面展示行为：…」按分号拆句后进页面级条目，而不是新起一条。
-        page = entry(notes, "1")
+        page = entry_for(notes, "测试账单", "测试账单", "page")
         assert "每页 20 条" in page, page
         assert "默认按年度、季度倒序排列" in page, page
         assert "筛选条件在返回列表时保留" in page, page
         # 只有列表页写了展示行为，详情页不该有。
-        assert "每页 20 条" not in entry(notes, "10")
+        assert "每页 20 条" not in entry_for(notes, "测试账单详情", "测试账单详情", "page")
     print("test_display_behavior_into_page: PASS")
 
 
@@ -308,10 +402,11 @@ def test_export_template_into_action():
         root = Path(tmp)
         make_project(root)
         run(root, "--write")
-        notes = (root / "output" / "prototypemark" / "notes.md").read_text(encoding="utf-8")
+        notes = (root / "output" / "prototype" / "mark" / "notes.md").read_text(encoding="utf-8")
 
-        # 导出模板按操作名找到触发它的按钮，内容并进同一条（编号 13），不另起条目。
-        export = entry(notes, "13")
+        # 导出模板按操作名找到触发它的按钮，内容并进同一条，不另起条目。
+        export = entry_for(notes, "测试账单详情", "导出门店账单", "action")
+        eid = header_id(export)
         assert "门店季度账单" in export, export
         assert "通用" not in export or "xlsx" in export, export
         # 通用导出规则挂到模板按钮上。
@@ -321,8 +416,54 @@ def test_export_template_into_action():
         assert "### 校验" in export and "门店分摊行不完整时不生成" in export, export
         assert "为空时显示" not in export, export
         # 同一编号只出现一次。
-        assert notes.count("## 13 ") == 1, notes
+        assert notes.count(f"## {eid} ") == 1, notes
     print("test_export_template_into_action: PASS")
+
+
+def test_input_block_and_widget_anchor():
+    extra = "\n".join([
+        "",
+        "### 页面：测试测算",
+        "",
+        "#### 区块：测算要素",
+        "",
+        "##### 字段表",
+        "",
+        "| 字段名称 | 业务含义 | 字段来源 | 展示条件 | 输入与编辑规则 | 取值与默认规则 | 交互方式 | 校验与反馈 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| 首年租金 | 首年标准 | 用户录入 | 始终 | 必填，金额大于 0 | 默认空 | 金额输入 | 小于等于 0 阻止 |",
+        "",
+        "#### 区块：审核与到账",
+        "",
+        "##### 字段表",
+        "",
+        "| 字段名称 | 业务含义 | 字段来源 | 展示条件 | 输入与编辑规则 | 取值与默认规则 | 交互方式 | 校验与反馈 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| 应收金额 | 锁定应缴 | 系统 | 已确认后 | 只读 | 确认值 | 金额展示 | 无 |",
+        "| 登记到账金额 | 本次到账金额 | 管理员 | 登记表单 | 必填，金额大于 0 | 默认空 | 金额输入 | 超过提示多缴 |",
+        "",
+        "#### 区块：查询条件",
+        "",
+        "##### 字段表",
+        "",
+        "| 字段名称 | 业务含义 | 字段来源 | 展示条件 | 输入与编辑规则 | 取值与默认规则 | 交互方式 | 校验与反馈 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| 合同编号 | 定位合同 | 合同管理 | 始终 | 可输入部分编号 | 默认空 | 文本输入 | 无匹配为空 |",
+        "",
+    ])
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        make_project(root)
+        design_path = root / "output" / "design" / "模块设计" / "测试模块" / "测试模块.md"
+        design_path.write_text(DESIGN + extra, encoding="utf-8")
+        res = run(root, "--write")
+        assert res.returncode == 0, f"{res.stdout}\n{res.stderr}"
+        notes = (root / "output" / "prototype" / "mark" / "notes.md").read_text(encoding="utf-8")
+        assert "小于等于 0 阻止" in entry_for(notes, "测试测算", "首年租金", "input")
+        assert "确认值" in entry_for(notes, "测试测算", "应收金额", "field")
+        assert "超过提示多缴" in entry_for(notes, "测试测算", "登记到账金额", "input")
+        assert "可输入部分编号" in entry_for(notes, "测试测算", "合同编号", "input")
+    print("test_input_block_and_widget_anchor: PASS")
 
 
 def main():
@@ -330,12 +471,16 @@ def main():
     test_category_mapping()
     test_noise_filtered()
     test_rule_distribution()
-    test_todo_reports_gaps()
+    test_zero_attrs_and_warnings()
+    test_id_preservation_across_reruns()
+    test_fourth_segment_disambiguation()
+    test_legacy_attr_warning()
     test_report_mode_writes_nothing()
     test_missing_design()
     test_display_behavior_into_page()
     test_export_template_into_action()
-    print("\nALL 9 prototype-mark-notes TESTS PASSED!")
+    test_input_block_and_widget_anchor()
+    print("\nALL 13 prototype-mark-notes TESTS PASSED!")
 
 
 if __name__ == "__main__":

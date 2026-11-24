@@ -51,7 +51,7 @@ python scripts/python/shitpm-host.py remove --host <host>
 | `spm-design-review` | Design 独立挑战（默认局部，完整 Review 由用户触发） |
 | `spm-prd-review` | PRD 独立挑战（按被审模块的 Design 依据） |
 | `spm-prototype-review` | Prototype 独立挑战（按被审模块的 Design 依据） |
-| `spm-prototype-mark` | 原型主规格标注副本生成（仅承载原型无法直接展示的实现/验收规格） |
+| `spm-prototype-mark` | 原型主规格旁挂标注生成（在 `output/prototype/mark/notes.md` 承载不可见实现/验收规格） |
 
 ## 3. 启动与状态查询
 
@@ -110,7 +110,7 @@ spm-design（简单模式 / 完整模式）
 | `spm-prd-review` | `prd.md` 存在 |
 | `spm-prototype-review` | 原型源码工程存在（`prototype/index.html` + `src/`） |
 | `spm-fix` | 始终可用 |
-| `spm-prototype-mark` | 原型源码工程存在（`prototype/index.html` + `src/`） |
+| `spm-prototype-mark` | 零构建原型存在（`output/prototype/index.html` 与 `src/`） |
 
 每个动作的默认模型建议见 `$BUNDLE/contracts/start-action-matrix.md`（唯一权威），运行时由 `spm-start` 输出动作级模型建议。
 
@@ -240,7 +240,7 @@ PRD、Prototype 通过 `.workflow/provenance/` 记录各业务模块实际读取
 - 原型标题（`src/project.config.js` 的 `name`，自动同步到 `document.title` 与壳层 Brand）统一设为真实项目名称，不使用「原型系统」「项目名称」等默认占位；
 - 原型界面文案必须面向真实业务用户，严禁出现面向研发的规则说明、计算公式、触发时机、系统处理机制、实现口径或解释性括号；不可见规格若需标注，由 `spm-prototype-mark` 承载；
 - 采用零构建 React 18 + Ant Design 6 原生默认主题模板；`src/` 是唯一编辑源，`vendor/` 禁止手动修改；
-- 正式交付前运行 `prototype-consistency-check.py`，并用真实浏览器检查全部路由、角色、四种“数据状态”及 `devcheck.js` 零 warn；
+- 正式交付前运行 `prototype-consistency-check.py`，并用真实浏览器检查全部路由、角色；对使用共享 `DataTable` / `MetricCard` 的页面切换四种“数据状态”，不使用状态组件的页面记录不适用；本地预览无 `devcheck.js` 告警；
 - 用户通过双击 `原型工具.bat` 完成本地预览（1）与上传 Cloudflare Pages（2），不需要安装 `node_modules` 或输入构建命令；
 - 发现必须改变业务行为才能完成原型时返回 Design，不在页面中静默发明规则；
 - 成功后用 `design-set.py record-inputs` 记录该模块实际读取的 Design 文件依据。
@@ -275,17 +275,18 @@ Prototype Mark 收集的高影响反馈按 `$BUNDLE/templates/prototype-feedback
 
 ### 6.3 Prototype Mark
 
-`spm-prototype-mark` 复制原型源码工程到 `output/prototypemark/`（排除 `node_modules/` 与旧 `dist/`），在副本 `src/` 中注入不可见规格标注并重新构建，原始原型不变。
+`spm-prototype-mark` 采用旁挂方式在 `output/prototype/mark/notes.md` 生成不可见规格数据，配合模板内置的 `mark/mark.js` 与 `mark/mark.css` 在浏览器运行时按名称匹配控件，不修改 `output/prototype/src/` 业务源码，也无需重建。
 
 - 只标注原型无法直接展示且影响研发实现或测试判断的内容，按内容性质分五类：口径、权限、流转、校验、结果；
 - 一个控件的内容一次写全，内容有两类及以上时浮窗按类别出 tab，只有一类直接列出；
-- 角标挂在具体控件上，不挂整张 Card、Table、Form，角标上显示的就是 data-pm-mark 的值；页面级规则（流程、状态流转）只进右下角“本页 N 条备注”面板，不出角标；标注数量不设上限，不按区块聚合或按版面压缩；
-- 备注文字只写在副本根目录的 `notes.md`，用户可直接手改，保存后原型刷新即见；读不懂的行会在面板上提示，不静默丢内容；
-- `notes.md` 由 `scripts/python/prototype-mark-notes.py` 从 Design 的字段表、操作表、`页面展示行为` 行与 `导出模板` 节机械抽取，再人工补「设计有、源码没挂」「源码标了、设计没写」「抽取后无内容」三类缺口；不从零手写，也不把脚本已过滤的噪音写回去；
+- 角标按名称匹配具体控件（`field`/`input`/`action`），同页同控件同锚点跨区块或弹窗碰撞时支持可选第 4 段 `[区块或弹窗名]`；禁止按整张 Card、Table、Form 聚合；页面级规则（`page`）只进右下角「本页 N 条备注」面板，不出角标；未渲染控件同样在面板可读；
+- 备注文字只写在 `output/prototype/mark/notes.md`，用户可直接手改，刷新浏览器即见；格式异常行在面板顶部提示，不静默丢内容；
+- `notes.md` 由 `scripts/python/prototype-mark-notes.py` 从 Design 的字段表、操作表、`页面展示行为` 行与 `导出模板` 节机械抽取，自动分配并跨次保留编号，再人工补 `notes.todo.md` 缺口；不从零手写，也不回写已过滤噪音；
+- 同一个 `output/prototype/` 与同一个 Cloudflare Pages 地址承载评审版与交付版：移走 `mark/notes.md` 即纯净无角标评审版，放回即正式交付版，`原型工具.bat` 上传时自动排除 `notes.todo.md`；
 - 每条内容必须能直接转成测试断言；已可见的字段、按钮、布局、通用交互常识和同义反复的"验收判断"段不标注；
 - 页面完成判据是只打开带标注原型、不打开 PRD，也能完成实现和验收判断；
 - Design 是事实源；PRD 可选参与单条标注，但不得与 Design 混合，冲突时停止；
-- 不修改原始 Prototype；不回写 Design 或 PRD；不自动执行；进入测试的页面需在交付前完成 Mark；高影响反馈通过结构化输出约定供 Fix 使用；
+- 不修改原型源码、Design 或 PRD；不自动执行；高影响反馈通过结构化输出约定供 `spm-fix` 回写 Design；
 - 进入测试的页面应完成 Mark；进入研发的页面可提前完成，早期探索原型不强制。
 
 ## 7. 模型选择建议

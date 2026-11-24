@@ -22,7 +22,7 @@ Prototype 是 Design 的直接下游，采用零构建 React 18 + Ant Design 6 �
 6. 每个可见按钮都要有可观察结果（弹层、校验、状态变化、列表变化、跳转、提示）；做不出就删。
 7. 详情页只读（用 `DetailList`，不用禁用输入框），编辑走弹窗或抽屉；看板不下钻、图表不超过 4 个。
 8. 低影响推断（菜单归组、按钮位置、字段可见性）在交付说明里列一张表，每行写 Design 依据。
-9. 交付前用浏览器打开全部路由，切每个角色、顶栏每种「数据状态」（正常/空/加载/失败）各一次，console 零 error、零 warn。
+9. 交付前用浏览器打开全部路由，切每个角色；页面使用共享 `DataTable` / `Chart` / `SectionCard(stateful)` 等状态组件时逐页切换顶栏「数据状态」（正常/空/加载/失败），未使用状态组件时写明不适用及组件依据；console 零 error、本地预览无 `devcheck.js` 告警。
 
 ## 执行流程
 
@@ -32,10 +32,10 @@ Prototype 是 Design 的直接下游，采用零构建 React 18 + Ant Design 6 �
 4. **修改已有原型**：确认 `index.html`、`vendor/runtime.js`、`src/` 存在，定位 `src/routes.jsx` 与受影响模块只改源码；表现问题只改原型，语义问题转 Design/Fix。
 5. **一致性与浏览器验收**：
    - 运行 `python $BUNDLE/scripts/python/prototype-consistency-check.py --project-root .`（返回 `1` 存在 `deterministic_conflicts` 直接修复，返回 `2` 致命输入错误停止）。
-   - 启动本地 HTTP 预览遍历全部路由、角色、4 种数据状态与关键弹窗/表单交互，确认 console 零报错、无 `devcheck.js` 告警。
+   - 启动本地 HTTP 预览遍历全部路由、角色、关键弹窗/表单交互；对使用共享 `DataTable` / `Chart` / `SectionCard(stateful)` 等状态组件的页面切换 4 种数据状态（正常/空/加载/失败），不使用状态组件的页面写明不适用及组件依据；确认 console 零 error、本地预览无 `devcheck.js` 告警。
    - 更新 `.workflow/status.json` 的 `current_stage=prototype`，并运行 `design-set.py record-inputs` 记录读取的 Design 文件依据。未实测 Cloudflare 上传时在交付说明显式注明。
 
 ## 边界与下游
 
 - 发现活动 Design 事务、清单不可读、运行包缺失或无法消除的运行时错误时立即停止报告；不把静态检查返回 `0` 写成视觉或交互通过。
-- 独立审查使用 `spm-prototype-review`；不可见规则标注按需使用 `spm-prototype-mark`（处理 `output/prototypemark/` 副本，不改动正式原型）。
+- 独立审查使用 `spm-prototype-review`；不可见规则标注按需使用 `spm-prototype-mark`（旁挂生成 `output/prototype/mark/notes.md`，不改动原型源码）。

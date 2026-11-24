@@ -15,7 +15,7 @@ Review 是独立第二意见，事实基线是被审 Prototype 模块登记的 D
 ## 审查流程
 
 1. 读取 `.workflow/provenance/prototype.json` 中该 target 的 `design_inputs` 对应正式 Design 文件、Design 修改状态，并核对 `output/prototype/` 工程入口（`index.html`、`vendor/runtime.js`、`vendor/babel.min.js`、`src/project.config.js`、`src/routes.jsx`、`src/workflow.js`、`src/modules/`、`原型工具.bat`）；PRD 如存在，仅作为冲突线索。**完成条件**：Design 依据与原型源文件均可读；只有旧 `dist/` 而缺少 `index.html` 或 `src/` 时记为 structure P1 并停止继续业务判断。
-2. 零构建静态预览与控制台自检：用本地只读静态 HTTP 服务托管 `output/prototype/`（无需安装依赖或构建），在真实浏览器中打开默认页和全部注册路由，逐一切换全部角色与四种“数据状态”（正常/空/加载/失败），检查关键交互（弹窗、抽屉、表单校验、行操作）。**完成条件**：全部注册路由白屏检查、`console` error 及 `devcheck.js` 警告（`[规则 ...]` / `[锚点]`）记录完整；页面加载失败或路由白屏按 structure P1 处理，跳过后续业务语义审查但仍输出结论。
+2. 零构建静态预览与控制台自检：用本地只读静态 HTTP 服务托管 `output/prototype/`（无需安装依赖或构建），在真实浏览器中打开默认页和全部注册路由，逐一切换全部角色；对使用共享 `DataTable` / `Chart` / `SectionCard(stateful)` 等状态组件的页面切换四种“数据状态”（正常/空/加载/失败），未使用状态组件的页面写明不适用及组件依据（如仅含静态表单）；检查关键交互（弹窗、抽屉、表单校验、行操作）。**完成条件**：全部注册路由白屏检查、`console` error 及 `devcheck.js` 警告（`[规则 ...]` / `[锚点]`）记录完整；页面加载失败或路由白屏按 structure P1 处理，跳过后续业务语义审查但仍输出结论。
 3. 运行确定性一致性检查：
 
 ```text
@@ -27,7 +27,7 @@ python $BUNDLE/scripts/python/prototype-consistency-check.py --project-root .
 **完成条件**：一致性结果已作为审查证据记录；脚本结果不是 Review 启动门禁。
 4. 读取 `$BUNDLE/contracts/review-checklist.md`、`$BUNDLE/contracts/prototype-review-checklist.md`、`$BUNDLE/references/prototype-writing.md`、`references/prototype-page-types.md` 与 `references/prototype-visual-spec.md`。**完成条件**：专项契约的每个适用结构、内容和一致性检查项均有证据和结论。
 5. 从 Design 页面清单提取全部页面，与 `src/routes.jsx` 逐项对照 `存在 / 缺失 / 幻觉`；结合 DOM 锚点与页面代码核对字段、状态、主路径、权限、操作限制、异常反馈和 Design 未授权高影响行为。**完成条件**：每个页面和关键对象都有明确结论或待决策标记。
-6. 执行五条专项检查：**① 角色差异与状态机表达**——核对顶栏角色切换器、`workflow.js` 与 `FlowActions`/`DetailList`/`DataTable` 的四级权限表达（无权限不渲染、状态不满足 `disabled` + 悬浮原因、只读不用禁用输入框、数据范围一行提示）；**② Ant Design 6 原生主题与布局合规**——无硬编码色值或旧主题残留，一级页不渲染 `PageHeader`，区块间距与单行 `Toolbar` 合规；**③ 图标、图表与四类 DOM 锚点**——直接从 `@ant-design/icons` 导入真实图标、图表走 `Chart`、业务页面 JSX 不手写 `data-page`/`data-field`/`data-operation`/`data-state` 而由共享组件自动输出；**④ 项目名与页脚口径**——`src/project.config.js` 的 `name`（以及渲染后的 `document.title`/Brand）已设为真实项目名称，非占位符；**⑤ 界面文案业务化**——无面向研发的规则说明、计算公式、触发机制、解释性横幅或解释性括号。**完成条件**：每个适用项均有证据和结论；不存在的场景标记不适用；表现问题与语义问题分开标注且不修改源码。
+6. 执行五条专项检查：**① 角色差异与状态机表达**——核对顶栏角色切换器、`workflow.js` 与 `FlowActions`/`DetailList`/`DataTable` 的四级权限表达（无权限不渲染、状态不满足 `disabled` + 悬浮原因、只读不用禁用输入框、数据范围一行提示）；**② Ant Design 6 原生主题与布局合规**——无硬编码色值或旧主题残留，一级页不渲染 `PageHeader`，区块间距与单行 `Toolbar` 合规；**③ 图标、图表与四类 DOM 锚点**——业务页面从 `@ant-design/icons` 导入真实存在的官方图标名，不引入其他图标库，不臆造图标名；图表走 `Chart`；业务页面 JSX 不手写 `data-page`/`data-field`/`data-operation`/`data-state`，由共享组件自动输出；**④ 项目名与页脚口径**——`src/project.config.js` 的 `name`（以及渲染后的 `document.title`/Brand）已设为真实项目名称，非占位符；**⑤ 界面文案业务化**——无面向研发的规则说明、计算公式、触发机制、解释性横幅或解释性括号。**完成条件**：每个适用项均有证据和结论；不存在的场景标记不适用；表现问题与语义问题分开标注且不修改源码。
 7. 按公共契约写入 `.workflow/reviews/prototype-review-N.md`。**完成条件**：结论符合三档门槛，每个 P0/P1 可追溯到位置、影响和建议，逐页面结果、三类问题分布及上游同步信息完整；输出后停止。
 
 ## 判定与失败
