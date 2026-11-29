@@ -270,6 +270,42 @@ def test_fatal_inputs_and_malformed_workflow() -> None:
         check("unrecognized arguments: --module" in result.stderr, result.stderr)
 
 
+def test_manual_dom_anchor_is_conflict_and_allowed_attrs_pass() -> None:
+    with tempfile.TemporaryDirectory(prefix="spm-pcc-") as name:
+        root = Path(name)
+        write_fixture(root)
+        orders_dir = root / "output" / "prototype" / "src" / "modules" / "orders"
+        orders_dir.mkdir(parents=True, exist_ok=True)
+        orders_file = orders_dir / "Orders.jsx"
+        orders_file.write_text(
+            "export default function Orders() {\n"
+            "  // data-field=\"注释允许\"\n"
+            "  const hint = 'string data-operation=\"x\"';\n"
+            "  return <div data-ignore-anchor=\"true\" data-document=\"doc-1\">{hint}</div>;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        clean_res = run(CHECK, "--project-root", str(root))
+        clean_data = payload(clean_res)
+        check(clean_res.returncode == 0, clean_res.stdout)
+        check(clean_data["summary"]["deterministic_conflicts"] == 0, clean_res.stdout)
+
+        orders_file.write_text(
+            "export default function Orders() {\n"
+            "  return <div data-field=\"订单编号\">123</div>;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        bad_res = run(CHECK, "--project-root", str(root))
+        bad_data = payload(bad_res)
+        check(bad_res.returncode == 1, bad_res.stdout)
+        conflicts = bad_data["classification"]["deterministic_conflicts"]
+        check(
+            any(c["code"] == "manual_dom_anchor" and c["name"] == "data-field" and c["line"] == 2 for c in conflicts),
+            str(conflicts),
+        )
+
+
 def main() -> int:
     tests = [
         test_valid_routes_and_workflow_pass,
@@ -279,6 +315,7 @@ def main() -> int:
         test_compact_routes_and_jsx_props_parse_cleanly,
         test_demo_fixture_route_is_skipped,
         test_fatal_inputs_and_malformed_workflow,
+        test_manual_dom_anchor_is_conflict_and_allowed_attrs_pass,
     ]
     failures: list[str] = []
     for test in tests:

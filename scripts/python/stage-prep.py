@@ -191,7 +191,7 @@ def infer_entities_from_headings(headings: list, stage: str, project_root: Path 
 
 
 def _build_field_attributes(row: list, headers: list) -> dict:
-    """根据列名适配权威 8 列、9 列或 5/7 列字段格式"""
+    """根据列名适配权威 8 列及 9/5/7 列历史字段格式"""
     has_meaning = any("业务含义" in h for h in headers)
     has_8col = has_meaning or any("输入与编辑规则" in h for h in headers)
     has_length = any("长度" in h for h in headers)
@@ -238,7 +238,7 @@ def _build_field_attributes(row: list, headers: list) -> dict:
             "说明": row[8] if len(row) > 8 else None,
         }
     else:
-        # 5 列 / 7 列历史格式
+        # 5/7 列历史格式
         return {
             "数据类型": row[1] if len(row) > 1 else None,
             "必填": row[2] == "是" if len(row) > 2 else None,
@@ -288,7 +288,7 @@ def extract_entities_from_tables(content: str, headings: list, stage: str, count
                             "line": table["line_offset"],
                         })
 
-        # 字段定义表：表头含"字段"或"字段名称"等列（支持权威 8 列、7 列、5 列、9 列或紧凑格式）
+        # 字段定义表：表头含"字段"或"字段名称"等列（支持权威 8 列，兼容历史 9/7/5 列或紧凑格式）
         field_col = None
         for i, h in enumerate(headers):
             if h in ("字段", "字段名称", "字段名") or (h.startswith("字段") and "来源" not in h):

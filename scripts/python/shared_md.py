@@ -115,10 +115,30 @@ def find_stable_id_leaks(text: str) -> list:
 
 # ── Markdown 解析 ─────────────────────────────────────────────
 
+def _fence_flags(lines: list) -> list:
+    """标记每一行是否位于 fenced code block（```...```）内部或围栏行本身。
+
+    代码块内的 `# 标题`、`| a | b |` 不是 Markdown 结构，Mermaid 图语法尤其容易被
+    误解析成标题或幽灵表格，因此解析前先按行标记，由调用方跳过。
+    """
+    flags = []
+    in_fence = False
+    for line in lines:
+        if line.strip().startswith("```"):
+            flags.append(True)
+            in_fence = not in_fence
+            continue
+        flags.append(in_fence)
+    return flags
+
+
 def parse_headings(content: str) -> list:
-    """解析 Markdown 标题结构 → [{level, title, line}, ...]"""
+    """解析 Markdown 标题结构 → [{level, title, line}, ...]，跳过 fenced code block。"""
     headings = []
-    for i, line in enumerate(content.split('\n')):
+    content_lines = content.split('\n')
+    for i, (line, fenced) in enumerate(zip(content_lines, _fence_flags(content_lines))):
+        if fenced:
+            continue
         match = re.match(r'^(#{1,6})\s+(.+)$', line)
         if match:
             headings.append({
@@ -130,8 +150,9 @@ def parse_headings(content: str) -> list:
 
 
 def parse_tables_with_context(content: str, headings: list) -> list:
-    """解析 Markdown 表格并关联到所在章节 → [{section_title, section_line, headers, rows, line_offset}]"""
+    """解析 Markdown 表格并关联到所在章节 → [{section_title, section_line, headers, rows, line_offset}]，跳过 fenced code block。"""
     lines = content.split('\n')
+    fences = _fence_flags(lines)
     tables = []
     current_section = ""
     current_section_line = 1
@@ -143,13 +164,15 @@ def parse_tables_with_context(content: str, headings: list) -> list:
         if i + 1 in heading_map:
             current_section = heading_map[i + 1]
             current_section_line = i + 1
-        if line.startswith("|") and "|" in line[1:] and i + 1 < len(lines):
+        if not fences[i] and line.startswith("|") and "|" in line[1:] and i + 1 < len(lines):
             sep_line = lines[i + 1].strip()
-            if re.match(r'^\|[\s\-:|]+\|$', sep_line):
+            if not fences[i + 1] and re.match(r'^\|[\s\-:|]+\|$', sep_line):
                 headers = [h.strip() for h in line.split("|")[1:-1]]
                 rows = []
                 j = i + 2
                 while j < len(lines):
+                    if fences[j]:
+                        break
                     if lines[j].strip() == "":
                         j += 1
                         continue

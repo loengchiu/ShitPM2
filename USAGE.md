@@ -126,7 +126,8 @@ spm-design（简单模式 / 完整模式）
 - 规则验证与预期来源独立性：命中计算、状态、权限、事件、映射或生命周期类型的高影响规则，Design 在同一次写作动作内生成验证包；每条验证条目必须写明 `expected_source`，`ai_inference` 不计入验证；高影响规则不允许全部条目落在 `self_review` 与 `ai_inference` 组合。规则类型、取值和格式以 `$BUNDLE/references/verification-and-oracle.md` 为唯一权威；
 - Design Review 以验证包闭合为覆盖停止条件，`spm-fix` 把验证包列为 Design 下游，规则变化未更新验证包不算 Fix 完成；
 - 数据口径闭包与分层责任：系统内重要数据结果按直接数据、派生数据、汇总统计、周期结算四档承担递增闭包责任（详见 `references/data-definition-rules.md`）；同名指标默认同口径；影响结果的关键未知必须在上游暴露为决策簇，严禁在下游静默补齐；
-- PRD 交付以单业务模块自包含为基线，模块按模块概览 → 对象单元 → 共用规则 → 页面功能 → 跨对象异常组织；对象单元固定承载业务过程、状态迁移、对象规则、异常与边界、验收场景和待确认，页面功能按 Design 页面写区块、字段、动作和反馈，空章节不保留；
+- PRD 交付以单业务模块自包含为基线，模块按 `模块公共规则` + 各平权页面节组织；`模块公共规则` 固定承载业务主流程（含 Mermaid 主流程图）、角色权限、核心状态流转、跨页共用规则和跨页异常处理（无内容子节删除，`角色权限` 必留），页面节按 Design 页面写菜单路径、适用角色、可见数据范围、字段口径、操作规则、导入导出和验收场景，空章节不保留；
+- PRD 与 Prototype 各自直读 Design，互不做前置：原型承载界面布局、控件形态与控件级明细；PRD 承载业务主流程、状态流转、角色权限与数据隔离、跨页规则、操作流程、字段取值口径与校验规则、验收场景。字段口径写在 PRD 正文，不使用"详见原型"；
 - PRD 与 Prototype 并列，可以任意顺序、单独生成；PRD 人读正文不暴露机器 ID；Prototype 采用明确稳定锚点（`data-*`）承接结构；
 - 证据分层：确定性脚本通过 ≠ 语义质量通过；脚本返回 0 仅证明机器规则排查无冲突，最终质量由 Skill 内联自检、Review 独立第二意见、真实试读与原型运行核对验收；
 - Review 是按需独立挑战，不构成门禁，不自动阻塞下游；
@@ -211,15 +212,15 @@ PRD、Prototype 通过 `.workflow/provenance/` 记录各业务模块实际读取
 
 产物：
 
-- `output/prd/prd.md`
-- `output/prd/diagrams/*.drawio` 与 `*.png`（按需）
+- `output/prd/prd.md`（流程图以 ```mermaid 代码块内嵌，不生成外部图文件）
 - `.workflow/provenance/prd.json`（模块依据）
 - 用 `output/verification/` 核对规则和预期；PRD 内联验收场景，不写规则 ID、验证包位置或追溯说明
 
 首次生成责任：
 
-- 维持 Design 的产品语义；PRD 按业务模块组织，总体说明只定义跨模块共用事实，对象、状态、规则、页面、异常和验收就近归入对象单元或页面功能。
-- 交付目标为单业务模块自包含：每个对象写业务过程、状态迁移、对象规则、异常与边界、验收场景和待确认；共用规则只在多个对象共同使用且放入任一对象会重复时建立；页面功能按页面任务写区块、字段、动作、反馈和失败；同一组数值只在验收场景写一次，字段表只保留控件属性与来源。
+- 维持 Design 的产品语义；PRD 按业务模块组织，总体说明只定义跨模块共用事实，对象、状态、规则、页面、异常和验收就近归入模块公共规则或页面节。
+- 交付目标为单业务模块自包含：`模块公共规则` 写业务主流程与 Mermaid 主流程图、角色权限、核心状态流转、跨页共用规则和跨页异常处理；页面节按页面任务写菜单路径、适用角色、可见数据范围、默认筛选、默认排序、分页、空状态、字段口径、操作规则、导入导出和验收场景，按复杂度加权（重交互页三层都写，简单列表与配置页从简，纯详情页不填占位项）；同一组数值只在验收场景写一次。
+- 常规字段用正文段落写清名称、业务来源、取值或计算口径、校验规则与展示差异；关键字段另建 3~4 列精简表（`字段名`、`口径说明`、`校验规则`）。Design 已定义的字段必须逐个有交代，不能只写关键字段。
 - 正式写入前完成 Design → PRD 语义对照，覆盖核心对象、角色、状态、关键动作、流程、权限、模块和跨系统边界；
 - 已识别的事实偏差和语义漂移在首次交付前修正；
 - 发现必须新增高影响产品判断时不得猜测，返回 Design 处理；
@@ -240,7 +241,7 @@ PRD、Prototype 通过 `.workflow/provenance/` 记录各业务模块实际读取
 - 原型标题（`src/project.config.js` 的 `name`，自动同步到 `document.title` 与壳层 Brand）统一设为真实项目名称，不使用「原型系统」「项目名称」等默认占位；
 - 原型界面文案必须面向真实业务用户，严禁出现面向研发的规则说明、计算公式、触发时机、系统处理机制、实现口径或解释性括号；不可见规格若需标注，由 `spm-prototype-mark` 承载；
 - 采用零构建 React 18 + Ant Design 6 原生默认主题模板；`src/` 是唯一编辑源，`vendor/` 禁止手动修改；
-- 正式交付前运行 `prototype-consistency-check.py`，并用真实浏览器检查全部路由、角色；对使用共享 `DataTable` / `MetricCard` 的页面切换四种“数据状态”，不使用状态组件的页面记录不适用；本地预览无 `devcheck.js` 告警；
+- 正式交付前运行 `prototype-consistency-check.py` 与 `prototype-inspect.mjs`（自动托管只读服务遍历路由、角色、四态、安全弹层、`devcheck.js` 与布局探针），补充流转/表单定点交互与截图复核；不使用状态组件的页面记录不适用；
 - 用户通过双击 `原型工具.bat` 完成本地预览（1）与上传 Cloudflare Pages（2），不需要安装 `node_modules` 或输入构建命令；
 - 发现必须改变业务行为才能完成原型时返回 Design，不在页面中静默发明规则；
 - 成功后用 `design-set.py record-inputs` 记录该模块实际读取的 Design 文件依据。
@@ -310,9 +311,10 @@ Prototype Mark 收集的高影响反馈按 `$BUNDLE/templates/prototype-feedback
 | `design-set.py recover` | 从单文件或多文件中断状态恢复 |
 | `design-set.py record-inputs` | 写入 PRD / Prototype 模块依据 |
 | `design-set.py check-inputs` | 检查下游模块是否 current / affected / incomplete；下游产物存在但无依据记录时报告 incomplete（provenance_missing），不静默当作无影响 |
-| `prd-consistency-check.py` | PRD 与 Design 确定性对比，输出 `deterministic_conflict` / `possible_omission` / `needs_semantic_judgment` 三分类；主路径只消费 verified `design-index`，零静默回退；`--legacy` 仅在显式传参时调用旧版兼容诊断；`--allow-no-prd` 支持 Prototype-only 项目；`--module` 按模块运行 |
-| `prd-style-lint.py` | PRD 风格检查（坏味道、流水账、模糊表述、句长超限等） |
+| `prd-consistency-check.py` | PRD 与 Design 确定性对比，先评估 `模块公共规则`（含 `角色权限` 表）、页面进入条件三键（`菜单路径`/`适用角色`/`可见数据范围`）和验收场景数据行，缺锚点输出 `blocked` + `deterministic_conflict` + 退出码 1；字段表头不设固定列数，正文段落里的字段口径按 Design 字段名白名单匹配计入已交代；再输出 `deterministic_conflict` / `possible_omission` / `needs_semantic_judgment` 三分类；主路径只消费 verified `design-index`，零静默回退；`--legacy` 仅在显式传参时调用旧版 Design 诊断，但仍执行 PRD 结构评估；`--allow-no-prd` 支持 Prototype-only 项目；`--module` 按模块运行 |
+| `prd-style-lint.py` | PRD 确定性硬检查（重复编号、跨节死链、机读 ID、AI 痕迹、空占位、模块编号层级、标题跳级、术语定义章节缺失）；不做散文启发式裁判 |
 | `prototype-consistency-check.py` | Prototype 与 Design 确定性对比（校验 `routes.jsx` 与 `workflow.js` 是否落在 Design 授权集合内） |
+| `prototype-inspect.mjs` | Prototype 浏览器巡检采样（自动启停本地只读服务，遍历路由/角色/四态/安全弹层，采集 `devcheck.js`、布局几何瑕疵与关键页截图） |
 | `stage-prep.py` | 旧版兼容：仅用于 `--legacy` 显式传参时的旧版兼容诊断薄适配器，ShitPM 主流程零依赖零静默调用 |
 | `shitpm-host.py install/verify/remove` | 安装、验证、卸载宿主映射 |
 
@@ -326,6 +328,7 @@ python scripts/python/design-set.py record-inputs --project-root . --artifact pr
 python scripts/python/prd-consistency-check.py --project-root . --module 订单
 python scripts/python/prd-consistency-check.py --project-root . --allow-no-prd
 python scripts/python/prototype-consistency-check.py --project-root .
+node scripts/prototype-inspect.mjs --project-root .
 python scripts/python/prd-style-lint.py output/prd/prd.md --format json --output .workflow/runtime/prd/lint.json
 ```
 

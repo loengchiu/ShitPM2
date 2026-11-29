@@ -84,9 +84,15 @@ EXAMPLE_HEAD = re.compile(r"^(?:计算示例|示例|举例|例如)")
 # 列表页通用操作行为：每个列表都一样，写进备注等于没说。
 GENERIC_OP_TEXT = re.compile(
     r"^(?:按筛选条件刷新列表|恢复默认筛选条件|恢复当前年度、当前季度和全部状态|"
-    r"进入[^，；]{0,8}详情|回到[^，；]{0,8}列表|留在当前页面[^，；]*|清空选择|"
-    r"(?:查询|读取|加载)失败[^，；]{0,12}(?:重试|提示)[^，；]*)$"
+    r"进入(?:新增|编辑|只读)?(?:页面|详情)|回到[^，；]{0,8}列表|留在当前页面[^，；]*|清空选择|"
+    r"按条件刷新(?:汇总|门店列表|列表)|清空筛选并恢复默认范围|"
+    r"(?:保存|生成|提交|驳回|通过|导出)成功[^，；]{0,12}(?:提示)?|"
+    r"(?:查询|读取|加载)失败[^，；]{0,12}(?:重试|提示)[^，；]*|"
+    r"清运商户档案详情|季度账单列表|账单列表)$"
 )
+
+# 字段表「展示条件」里的画面可见描述，不是隐性规则。
+DISPLAY_CONDITION_NOISE = re.compile(r"^(?:始终展示|编辑和只读时展示|编辑时展示|只读时展示)$")
 
 ANCHOR_FIELD = "field"
 ANCHOR_ACTION = "action"
@@ -134,6 +140,15 @@ TEMPLATE_OPS = {
 
 # 导出模板里这些小节是「不包含什么」，用户明确不要这类否定句，直接跳过。
 TEMPLATE_SKIP = {"不包含字段", "不包含"}
+
+# 通用导出规则中不适合挂到单条/单项导出按钮的表述。
+# 例如门店季度账单和退场确认单都是“一项导出生成一个文件”，不应再写“当前筛选范围全部行”。
+EXPORT_COMMON_SKIP_RE = re.compile(
+    r"导出失败|数据量超出当前导出能力|当前筛选范围|不受页面分页限制|不设置业务行数上限|筛选条件|缩小筛选范围|空筛选范围"
+)
+
+# 通用导出规则里只保留“导出文件是什么”，其余文件名、汇总表结构、空值处理都由具体模板承载。
+EXPORT_COMMON_ALLOW_RE = re.compile(r"^文件格式为 Excel 工作簿")
 
 
 ECHO_FILLER = re.compile(
@@ -586,7 +601,10 @@ def build(
                 merged[key] = entry
             for col, cat in col_map.items():
                 if col in row:
-                    entry.add(cat, row[col])
+                    value = row[col]
+                    if col == "展示条件" and DISPLAY_CONDITION_NOISE.match(value.strip()):
+                        continue
+                    entry.add(cat, value)
 
     # 操作名 -> 出现它的页面集合；只有独占某一页的操作名才用来判断规则归属。
     op_pages: dict[str, set[str]] = {}
@@ -622,7 +640,20 @@ def build(
             continue
         entry = entry_for(page, op, ANCHOR_ACTION, f"导出模板：{name}")
         for body in export_common:
-            entry.add("口径", body)
+            parts = [
+                part.strip("，,。 ")
+                for part in re.split(r"[；;]", body)
+                if part.strip("，,。 ")
+            ]
+            kept = [
+                part for part in parts
+                if EXPORT_COMMON_ALLOW_RE.match(part)
+                and not EXPORT_COMMON_SKIP_RE.search(part)
+            ]
+            if kept:
+                first = re.split(r"[，,]", kept[0], maxsplit=1)[0].strip()
+                if first:
+                    entry.add("口径", first)
         for section, items in sections.items():
             if section in TEMPLATE_SKIP:
                 continue
@@ -661,18 +692,24 @@ def build(
         # 规则名本身就是某个按钮的名字（规则 4：清运结算表 → 导出清运结算表）时，
         # 整条规则落到那个按钮上：研发点导出按钮看到的就该是这张表怎么生成。
         title_clean = re.sub(r"^规则\s*[\dA-Za-z]+\s*[：:]\s*", "", title).strip()
+        title_points_to_page = bool(target and target in title_clean)
         action_entry = None
-        for op, op_page in op_owner.items():
-            if op_page != target or len(op) < 3:
-                continue
-            op_clean = re.sub(r"^(?:导出|生成|新增|删除|提交|导入)", "", op)
-            if len(op_clean) < 2:
-                continue
-            if op_clean in title_clean or title_clean in op_clean:
-                found = by_target.get((target, op, ANCHOR_ACTION))
-                if found is not None and not found.only_generic() and not found.is_empty():
-                    action_entry = found
-                    break
+        if title_points_to_page:
+            for op, op_page in op_owner.items():
+                if op_page != target or len(op) < 3:
+                    continue
+                op_clean = re.sub(r"^(?:导出|生成|新增|删除|提交|导入)", "", op)
+                if len(op_clean) < 2:
+                    continue
+                if op_clean in title_clean or title_clean in op_clean:
+                    found = by_target.get((target, op, ANCHOR_ACTION))
+                    if found is not None and not found.only_generic() and not found.is_empty():
+                        action_entry = found
+                        break
+        page_hits = sum(1 for name in page_names if name and name in title_clean)
+        if action_entry is None and page_hits != 1:
+            warnings.append(f"{title}（L{line}）：页面归属不确定，规则正文未写入")
+            continue
         page_labels = sorted(
             {
                 (row.get("字段名称") or row.get("操作") or "").strip()

@@ -123,9 +123,9 @@ ShitPM 不再为 prototype 阶段生成 metadata。
 | 脚本 | ShitPM 职责 | 旧版兼容 行为 |
 |------|------|---------|
 | 旧项目 metadata 校验 | 仅在旧项目存在 metadata 时按需执行 | schema 校验 + ID 唯一性校验 |
-| prd-consistency-check.py | ShitPM：新格式唯一消费 verified Design Index，检查明确可解析的页面、区块、字段、操作、状态机与权限边界；指纹失效显式报错拦截，不静默回退 | 不依赖 Design metadata，仅显式 legacy 模式保留兼容提取 |
+| prd-consistency-check.py | ShitPM：新格式唯一消费 verified Design Index，按 `模块公共规则` 与平权页面节提取页面、字段表、状态迁移与角色权限，检查明确可解析的结构锚点；指纹失效显式报错拦截，不静默回退；结构锚点缺失输出 `blocked` | 不依赖 Design metadata，仅显式 legacy 模式保留旧版 Design 诊断提取，但仍执行 PRD 结构评估 |
 | Review 输入核对 | ShitPM：文件存在性、可读性和基础结构检查 | 不决定是否允许 Review |
-| prd-style-lint.py | ShitPM：PRD 模板、文风和格式 | 不变 |
+| prd-style-lint.py | ShitPM：只做确定性硬检查（重复编号、跨节死链、机读 ID、AI 痕迹、空占位、模块编号层级、标题跳级、术语定义章节缺失），不解析页面结构锚点，不做散文启发式裁判 | 不变 |
 | 状态闭环人工审查 | ShitPM：按需检查，不作为所有生成任务的硬门禁 | 直接根据 Design 正文审查 |
 | stage-prep.py | 旧版兼容：新主流程不默认调用 | 仅旧项目兼容诊断 |
 | design-set.py | ShitPM：设计集校验、闭包、事务与下游依据 | 无 旧版兼容 对应 |
@@ -133,4 +133,4 @@ ShitPM 不再为 prototype 阶段生成 metadata。
 幻觉检测和语义一致性判断责任划分：
 - **首次生成阶段**：PRD、Prototype 生成 Skill 必须在正式写入前完成与 Design 事实闭包的语义对照，覆盖核心对象、角色、状态、关键动作、流程、权限、模块和跨系统边界。这是生成责任，不是 Review 责任。
 - **Review 阶段**：Review 作为第二意见独立挑战一致性，不承担首次生成的计划内补全。
-- **确定性辅助**：`prd-consistency-check.py` 负责明确可解析的标题、角色、对象、状态、关键动作和明显冲突的机械检查，不替代模型语义判断。
+- **确定性辅助**：`prd-consistency-check.py` 负责明确可解析的模块结构锚点、角色权限、页面、字段表、状态和明显冲突的机械检查，不替代模型语义判断。

@@ -1,6 +1,7 @@
 import {
   AccountBookOutlined,
   ContainerOutlined,
+  HomeOutlined,
   OrderedListOutlined,
   SettingOutlined,
   UnorderedListOutlined,
@@ -16,7 +17,7 @@ import NotFound from './shared/NotFound.jsx';
 // 路由注册表：页面名（title）必须与 Design 逐字一致；menu: true 为一级页面（壳层不渲染 PageHeader）
 // 内页（下钻详情、多步表单等）登记为 menu: false，由列表/详情按钮跳转进入
 export const routes = [
-  { path: '/', title: '首页', component: Home, menu: true, module: null, pinned: true },
+  { path: '/', title: '首页', component: Home, menu: true, module: null, pinned: true, icon: <HomeOutlined /> },
   {
     path: '/list-query',
     title: '账单管理',

@@ -1,19 +1,9 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useEffect } from 'react';
 
 export const RoleContext = createContext({ key: 'admin', name: '管理员' });
 
 export function useRole() {
   return useContext(RoleContext);
-}
-
-export const DataStateContext = createContext({
-  state: 'normal',
-  setState: () => {},
-  onRetry: () => {},
-});
-
-export function useDataState() {
-  return useContext(DataStateContext);
 }
 
 export const WorkflowContext = createContext({});
@@ -27,10 +17,26 @@ export const ShellContext = createContext({
   route: null,
   projectConfig: { name: '', copyright: '研发单位：广西计算中心' },
   navigate: () => {},
+  homePath: '/',
+  registerLeaveGuard: null,
 });
 
 export function useShell() {
   return useContext(ShellContext);
+}
+
+export function useDirtyGuard(dirty, message = '当前页面有未保存的修改，确定放弃并离开吗？') {
+  const { registerLeaveGuard, navigate } = useShell();
+  useEffect(() => {
+    if (typeof registerLeaveGuard !== 'function') return undefined;
+    if (!dirty) {
+      registerLeaveGuard(null);
+      return undefined;
+    }
+    registerLeaveGuard(() => message);
+    return () => registerLeaveGuard(null);
+  }, [dirty, message, registerLeaveGuard]);
+  return { requestNavigation: navigate };
 }
 
 export function resolveFlow(flow, workflows) {

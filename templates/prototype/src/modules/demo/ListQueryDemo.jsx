@@ -349,7 +349,7 @@ export default function ListQueryDemo() {
         cancelText="取消"
         destroyOnHidden
       >
-        <FormSection title="账单信息">
+        <FormSection card={false}>
           <Form form={createForm} layout="vertical">
             <Row gutter={16}>
               <Col span={12}>

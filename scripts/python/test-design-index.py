@@ -66,66 +66,111 @@ VALID_DESIGN = """# 设计基线
 去向：仍停留在订单列表
 """
 
-VALID_PRD = """# PRD
-### 页面：订单列表
-#### 区块：筛选条件
-##### 字段：订单编号
-必填：是
-来源：订单服务
-展示条件：始终展示
-##### 字段：状态
-来源：订单服务
-展示条件：始终展示
-##### 操作：查询
-成功结果：刷新订单列表
-状态变化：无
+VALID_PRD = """# 订单 PRD
+
+## 3. 功能需求
+
+### 3.1 订单管理
+
+#### 3.1.1 模块公共规则
+
+##### 角色权限
+
+| 角色 | 核心能力 | 可见数据范围 | 隔离规则 |
+|---|---|---|---|
+| 运营人员 | 查询订单 | 本人所属组织订单 | 同页按组织隔离 |
+
+##### 核心状态流转
+
+| 状态 | 触发动作 | 下一状态 |
+|---|---|---|
+| 待处理 | 处理完成 | 已完成 |
+| 已完成 | 无 | 已完成（终态） |
+
+#### 3.1.2 订单列表
+
+##### 页面基础规则
+
+- **菜单路径**：订单管理 / 订单列表
+- **适用角色**：运营人员
+- **可见数据范围**：本人所属组织订单
+- **默认筛选**：全部
+- **默认排序**：订单编号倒序
+- **分页**：每页 20 条
+- **空状态**：暂无订单
+
+##### 字段规格
+
+###### 筛选条件（只读类，5 列）
+
+| 字段名 | 类型 | 来源 | 计算口径 | 展示规则 |
+|---|---|---|---|---|
+| 订单编号 | 文本 | 订单服务 | 取订单唯一业务编号 | 始终展示 |
+| 状态 | 枚举：待处理、已完成 | 订单服务 | 取订单当前处理状态 | 始终展示 |
+
+##### 页面操作
+
+| 操作名称 | 适用角色 | 校验 | 执行结果 |
+|---|---|---|---|
+| 查询 | 运营人员 | 输入条件合法 | 刷新订单列表 |
+
+##### 验收场景
+
+| 场景 | 输入 | 预期输出 | 精度或判定 |
+|---|---|---|---|
+| 查询订单 | 已有订单 | 展示订单编号和状态 | 字段值精确匹配 |
 """
 
 VALID_HTML = """<main><section data-page="订单列表"><h1>订单列表</h1><div data-block="筛选条件"><h2>筛选条件</h2><label data-field="订单编号">订单编号</label><label data-field="状态">状态</label><button data-operation="查询">查询</button><span data-state="待处理">待处理</span><span data-state="已完成">已完成</span></div></section></main>"""
 
 
-STANDARD_PRD = """# PRD
+STANDARD_PRD = """# 订单 PRD
 
-## 功能需求
+## 3. 功能需求
 
-### 订单管理
+### 3.1 订单管理
 
-#### 4.1.1 模块概览
+#### 3.1.1 模块公共规则
 
-##### 功能概述
+##### 角色权限
 
-订单管理维护订单。
+| 角色 | 核心能力 | 可见数据范围 | 隔离规则 |
+|---|---|---|---|
+| 运营人员 | 查询订单 | 本人所属组织订单 | 同页按组织隔离 |
 
-##### 角色与能力矩阵
+##### 核心状态流转
 
-| 角色 | 查看订单 |
-|---|---|
-| 运营人员 | 可 |
+| 状态 | 触发动作 | 下一状态 |
+|---|---|---|
+| 待处理 | 处理完成 | 已完成 |
+| 已完成 | 无 | 已完成（终态） |
 
-#### 4.1.2 订单
+#### 3.1.2 订单列表
 
-##### 业务过程
+##### 页面基础规则
 
-订单创建后进入处理。
+- **菜单路径**：订单管理 / 订单列表
+- **适用角色**：运营人员
+- **可见数据范围**：本人所属组织订单
+- **默认筛选**：全部
+- **默认排序**：订单编号倒序
+- **分页**：每页 20 条
+- **空状态**：暂无订单
 
-##### 对象规则
+##### 字段规格
 
-| 字段 | 类型 | 必填 | 取值约束 | 默认值 | 业务来源 | 说明 |
-|------|------|------|----------|--------|----------|------|
-| 订单编号 | 文本 | 是 | — | 默认空值 | 订单服务 | 订单的唯一业务编号 |
-| 状态 | 单选 | 否 | — | 默认全部 | 订单服务 | 订单当前处理状态 |
+###### 订单列表（只读类，5 列）
+
+| 字段名 | 类型 | 来源 | 计算口径 | 展示规则 |
+|---|---|---|---|---|
+| 订单编号 | 文本 | 订单服务 | 取订单唯一业务编号 | 始终展示 |
+| 状态 | 枚举：待处理、已完成 | 订单服务 | 取订单当前处理状态 | 始终展示 |
 
 ##### 验收场景
 
 | 场景 | 输入 | 预期输出 | 精度或判定 |
 |---|---|---|---|
 | 查看订单 | 已有订单 | 展示订单编号和状态 | 字段值精确匹配 |
-
-#### 4.1.3 页面功能
-
-##### 订单列表
-
-运营人员查询订单并刷新列表。
 """
 
 LEGACY_DESIGN = """# 设计基线
@@ -318,7 +363,7 @@ class DesignIndexTests(unittest.TestCase):
         self.assertEqual(result["design_index"]["structure"]["hallucinated"], [])
 
     def test_standard_prd_missing_field_is_rejected(self):
-        self.write_downstream(STANDARD_PRD.replace("| 状态 | 单选 | 否 | — | 默认全部 | 订单服务 | 订单当前处理状态 |\n", ""))
+        self.write_downstream(STANDARD_PRD.replace("| 状态 | 枚举：待处理、已完成 | 订单服务 | 取订单当前处理状态 | 始终展示 |\n", ""))
         run = self.run_downstream("prd-consistency-check.py")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         missing = json.loads(run.stdout)["design_index"]["structure"]["missing"]
@@ -399,7 +444,7 @@ class DesignIndexTests(unittest.TestCase):
         # 缺失字段只输出 possible_omission 候选（退出码 0）；新增字段为确定性幻觉（退出码 1）；
         # 新格式正文属性（必填/来源/成功结果）不再逐字比较，差异归语义判断，不产生 attribute_mismatch。
         self.write_downstream(STANDARD_PRD)
-        missing = STANDARD_PRD.replace("| 状态 | 单选 | 否 | — | 默认全部 | 订单服务 | 订单当前处理状态 |\n", "")
+        missing = STANDARD_PRD.replace("| 状态 | 枚举：待处理、已完成 | 订单服务 | 取订单当前处理状态 | 始终展示 |\n", "")
         (self.root / "output" / "prd" / "prd.md").write_text(missing, encoding="utf-8")
         run = self.run_downstream("prd-consistency-check.py")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
@@ -408,9 +453,9 @@ class DesignIndexTests(unittest.TestCase):
         self.assertEqual(report.get("exit_reason"), "possible_omission")
 
         added = STANDARD_PRD.replace(
-            "| 状态 | 单选 | 否 | — | 默认全部 | 订单服务 | 订单当前处理状态 |\n",
-            "| 状态 | 单选 | 否 | — | 默认全部 | 订单服务 | 订单当前处理状态 |\n"
-            "| 额外字段 | 文本 | 否 | — | — | 订单服务 | 幻觉字段 |\n",
+            "| 状态 | 枚举：待处理、已完成 | 订单服务 | 取订单当前处理状态 | 始终展示 |\n",
+            "| 状态 | 枚举：待处理、已完成 | 订单服务 | 取订单当前处理状态 | 始终展示 |\n"
+            "| 额外字段 | 文本 | 订单服务 | 取幻觉值 | 始终展示 |\n",
         )
         (self.root / "output" / "prd" / "prd.md").write_text(added, encoding="utf-8")
         run = self.run_downstream("prd-consistency-check.py")
@@ -419,7 +464,7 @@ class DesignIndexTests(unittest.TestCase):
         self.assertTrue(any(item.get("name") == "额外字段" for item in report["design_index"]["structure"]["hallucinated"]))
         self.assertEqual(report.get("exit_reason"), "deterministic_conflict")
 
-        changed = STANDARD_PRD.replace("| 订单编号 | 文本 | 是 |", "| 订单编号 | 文本 | 否 |", 1)
+        changed = STANDARD_PRD.replace("| 订单编号 | 文本 | 订单服务 |", "| 订单编号 | 整数 | 订单服务 |", 1)
         (self.root / "output" / "prd" / "prd.md").write_text(changed, encoding="utf-8")
         run = self.run_downstream("prd-consistency-check.py")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

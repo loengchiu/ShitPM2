@@ -126,9 +126,9 @@ def check_selection(module) -> None:
             if len(section_ids) != len(set(section_ids)):
                 fail(f'选择结果含重复章节: {stage}.{pass_name}')
             if stage == 'prd' and pass_name == 'module':
-                for required in ('prd-object-unit-spec', 'prd-object-unit-sample', 'prd-verification-scenes'):
+                for required in ('prd-writing-spec', 'prd-writing-sample', 'prd-verification-scenes'):
                     if required not in section_ids:
-                        fail(f'module pass 未装载对象单元规范、样板或 scenes 卡: {required}')
+                        fail(f'module pass 未装载页面写作规范、样板或 scenes 卡: {required}')
                 for forbidden in (
                     'prd-template', 'prd-profile', 'prd-writing-versioning',
                     'prd-writing-glossary', 'prd-writing-structure', 'prd-card-data',

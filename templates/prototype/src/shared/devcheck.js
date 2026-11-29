@@ -131,12 +131,25 @@ export function runDevCheckOnce(warnedSet) {
   }
 
   // 3. 写死颜色
-  const styledEls = pageRoot.querySelectorAll('[style]');
+  const popupStyled = [...document.querySelectorAll('.ant-modal, .ant-drawer')]
+    .filter((popup) => isElementVisible(popup))
+    .flatMap((popup) => [...popup.querySelectorAll('[style]')]);
+  const styledEls = new Set([...pageRoot.querySelectorAll('[style]'), ...popupStyled]);
   for (const el of styledEls) {
     if (shouldSkipColorElement(el)) continue;
     const rawStyle = el.getAttribute('style') || '';
     if (INLINE_COLOR_RE.test(rawStyle)) {
       report(3, `元素 <${el.tagName.toLowerCase()}> 内联 style 写死了颜色（${rawStyle.slice(0, 60)}），请改用 theme.useToken()`);
+    }
+    const varMatches = rawStyle.match(/var\(\s*(--[A-Za-z0-9_-]+)/g);
+    if (varMatches) {
+      const elStyle = window.getComputedStyle(el);
+      for (const m of varMatches) {
+        const varName = m.replace(/^var\(\s*/, '').trim();
+        if (!elStyle.getPropertyValue(varName).trim()) {
+          report(3, `元素 <${el.tagName.toLowerCase()}> 引用了未定义 CSS 变量「${varName}」，请改用 theme.useToken()`);
+        }
+      }
     }
   }
 
@@ -150,12 +163,19 @@ export function runDevCheckOnce(warnedSet) {
   }
 
   // 5. 空值占位不统一
-  const dataCells = pageRoot.querySelectorAll(
-    '.ant-table-tbody > tr:not(.ant-table-measure-row):not(.ant-table-placeholder) > td:not(.ant-table-selection-column), .ant-descriptions-item-content',
-  );
+  const cellSelector =
+    '.ant-table-tbody > tr:not(.ant-table-measure-row):not(.ant-table-placeholder) > td:not(.ant-table-selection-column), .ant-descriptions-item-content';
+  const popupCells = [...document.querySelectorAll('.ant-modal, .ant-drawer')]
+    .filter((popup) => isElementVisible(popup))
+    .flatMap((popup) => [...popup.querySelectorAll(cellSelector)]);
+  const dataCells = new Set([...pageRoot.querySelectorAll(cellSelector), ...popupCells]);
   for (const cell of dataCells) {
     if (!isElementVisible(cell)) continue;
-    if (cell.querySelector('.ant-tag, .ant-badge, .ant-btn, button, a, input, select, .proto-row-actions')) {
+    if (
+      cell.querySelector(
+        '.ant-tag, .ant-badge, .ant-btn, button, a, input, select, img, svg, .ant-progress, .ant-empty, .ant-skeleton, .proto-row-actions',
+      )
+    ) {
       continue;
     }
     const txt = (cell.textContent || '').trim();
@@ -188,6 +208,26 @@ export function runDevCheckOnce(warnedSet) {
     if (th.colSpan > 1) continue;
     if (getRangeLineCount(th) > 1) {
       report(7, `表头「${th.textContent.trim()}」发生换行，请精简列标题或设置列宽`);
+    }
+  }
+
+  // 12. 表体短值单元格竖向折行（列被挤窄，短文本折成多行）
+  const bodyCellSelector =
+    '.ant-table-tbody > tr:not(.ant-table-measure-row):not(.ant-table-placeholder):not(.ant-table-expanded-row) > td:not(.ant-table-selection-column)';
+  for (const cell of document.querySelectorAll(bodyCellSelector)) {
+    if (!isElementVisible(cell)) continue;
+    if (cell.querySelector('[data-operation]')) continue;
+    if (
+      cell.querySelector(
+        '.ant-tag, .ant-badge, .ant-space, .ant-btn, button, a, input, select, textarea, img, svg, .ant-progress, .ant-empty, .ant-skeleton, .proto-row-actions',
+      )
+    ) {
+      continue;
+    }
+    const bodyText = (cell.textContent || '').trim();
+    if (!bodyText || bodyText.length > 12) continue;
+    if (getRangeLineCount(cell) > 1) {
+      report(12, `表格单元格「${bodyText}」仅 ${bodyText.length} 字却折成多行，请调整该列列宽或改为单行省略展示`);
     }
   }
 
@@ -224,6 +264,17 @@ export function runDevCheckOnce(warnedSet) {
       report(9, '详情类页面不得用禁用输入框冒充只读，请改用 DetailList 文本展示');
     }
   }
+  for (const popup of document.querySelectorAll('.ant-modal, .ant-drawer')) {
+    if (!isElementVisible(popup)) continue;
+    const popupDisabled = [
+      ...popup.querySelectorAll(
+        'input:disabled, textarea:disabled, .ant-select-disabled, .ant-picker-disabled, .ant-input-number-disabled',
+      ),
+    ].filter((el) => isElementVisible(el) && !el.closest('.ant-pagination'));
+    if (popupDisabled.length >= 2) {
+      report(9, '弹窗或抽屉内存在多个禁用输入框，只读展示请改用 DetailList card={false}');
+    }
+  }
 
   // 11. 锚点缺失或重复
   const allPages = document.querySelectorAll('[data-page]');
@@ -249,7 +300,10 @@ export function runDevCheckOnce(warnedSet) {
     }
   }
 
-  for (const box of pageRoot.querySelectorAll('.detail-list-card, .proto-form-section, .proto-query-card')) {
+  for (const box of document.querySelectorAll(
+    '.detail-list-card, .detail-list-bare, .detail-list-textarea-card, .detail-list-textarea-bare, .proto-form-section, .proto-query-card',
+  )) {
+    if (!isElementVisible(box)) continue;
     const seen = new Set();
     const labels = box.querySelectorAll('.ant-descriptions-item-label [data-field], .ant-form-item-label [data-field]');
     for (const lbl of labels) {
@@ -319,7 +373,7 @@ export function installDevCheck() {
   };
 
   const observer = new MutationObserver(schedule);
-  const root = document.getElementById('root') || document.body;
+  const root = document.body || document.getElementById('root');
   observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-page', 'data-primary', 'style'] });
   window.addEventListener('hashchange', () => {
     warnedSet.clear();

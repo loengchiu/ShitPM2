@@ -47,7 +47,7 @@ ShitPM 新时序：定位问题类型到找到正式事实归属到修改 Design
 | 纯格式/措辞/排版 | 对应下游 | 只改对应下游，不回写 Design | 无下游处理 |
 | Design 未变、下游错误 | 下游 | 只修错误下游 | 不修改 Design 和另一份下游 |
 | 外部未知修改 | Design | 当前任务触达时标记相关下游 affected | 不自动改写下游 |
-| 设计规则语义变化 | 设计 | 修改 Design 后同步 `output/verification/` 受影响验证包，再同步 PRD / Prototype | 受影响条目标记 `stale`，同步 PRD 受影响对象单元的验收场景 |
+| 设计规则语义变化 | 设计 | 修改 Design 后同步 `output/verification/` 受影响验证包，再同步 PRD / Prototype | 受影响条目标记 `stale`，同步 PRD 受影响模块公共规则与页面节验收场景 |
 
 ## 三、传播原则
 

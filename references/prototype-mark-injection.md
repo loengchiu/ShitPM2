@@ -53,9 +53,9 @@
 - `field`（字段与列）：匹配 `DataTable` 表头 `<th>` 与 `DetailList` 展示字段的 `[data-field]`；列表 `dataIndex` 为英文键而 Design 字段为中文时，依赖原型列定义显式声明的 `field: '<Design字段名>'`。
 - `input`（表单控件）：匹配 `FormSection`、`QueryCard`、`Toolbar` 中包裹录入控件的 `.proto-field-control[data-field]`，回退 `.ant-form-item-label [data-field]`。
 - `action`（按钮操作）：匹配 `FlowActions`、`BatchBar`、`RowActions`、`ActionBar`、`PageHeader`、`SectionCard`、`IconButton` 等按钮输出的 `[data-operation]:not([data-ignore-anchor="true"])`。
-- `page`（页面规则）：按 `[data-page]` 的值匹配路由页面名，**不出角标**；流程规则、状态流转与整页数据范围直接在右下角「本页 N 条备注」面板顶部展开。
+- `page`（页面规则）：按 `[data-page]` 的值匹配路由页面名，**不出角标**；流程规则、状态流转与整页数据范围直接在左下角「本页 N 条备注」面板顶部展开。
 
-禁止把标注挂在整张 `<Card>`、整张 `<Table>`、整个 `<Form>` 或聚合标题上——角标必须落在具体控件上，研发点开才能读到直接答案；也不得为追求「角标数量少」把多控件规则强行合并。当前状态未在页面渲染的控件（如折叠的筛选条件、未打开的弹窗、其他角色或步骤项）不绘制角标，内容仍在右下角面板完整可读。
+禁止把标注挂在整张 `<Card>`、整张 `<Table>`、整个 `<Form>` 或聚合标题上——角标必须落在具体控件上，研发点开才能读到直接答案；也不得为追求「角标数量少」把多控件规则强行合并。当前状态未在页面渲染的控件（如折叠的筛选条件、未打开的弹窗、其他角色或步骤项）不绘制角标，内容仍在左下角面板完整可读。
 
 ## 标注数据
 
@@ -119,7 +119,7 @@
 - **执行步骤**：
   1. 先执行生成脚本：当同一 `(页面名, 控件名, 锚点)` 跨多个非空 Design `table.block` 出现时，脚本自动附加对应的 `table.block` 名称作为第 4 段。
   2. 人工新增或微调第 4 段时，核对第 4 段文字与页面实际渲染的弹窗标题、卡片标题或 `筛选条件` 逐字一致。
-  3. 当该区块或弹窗尚未展开时，运行时跳过该条目的角标绘制，不跨区误挂到其他区块的同名控件，条目内容仍在右下角面板可读。
+  3. 当该区块或弹窗尚未展开时，运行时跳过该条目的角标绘制，不跨区误挂到其他区块的同名控件，条目内容仍在左下角面板可读。
 
 ## 用脚本生成 notes.md
 
@@ -166,7 +166,7 @@ python $BUNDLE/scripts/python/prototype-mark-notes.py <项目根> --write   # �
 2. **待处理清单**：`output/prototype/notes.todo.md` 保留了 `<!-- 设计原文 -->` 注释块，逐条决定补进 `notes.md` 或确认画面已可见而丢弃，不机械全补。
 3. **标准输出提示**：核对跨页重名告警、无独占操作名的导出模板以及控件名与 `output/prototype/src/` 可能的命名差异。
 
-脚本无法替代的三项人工判断：规则正文里单独写的计算公式与按状态分角色的权限矩阵、页面级条目过长时的冗余裁剪、自定义或暂缺语义锚点组件（记入缺口清单后仍在右下角面板可读）。修改脚本后运行 `python $BUNDLE/scripts/python/test-prototype-mark-notes.py` 验证回归。
+脚本无法替代的三项人工判断：规则正文里单独写的计算公式与按状态分角色的权限矩阵、页面级条目过长时的冗余裁剪、自定义或暂缺语义锚点组件（记入缺口清单后仍在左下角面板可读）。修改脚本后运行 `python $BUNDLE/scripts/python/test-prototype-mark-notes.py` 验证回归。
 
 ## 旁挂运行时契约
 
@@ -192,7 +192,7 @@ python $BUNDLE/scripts/python/prototype-mark-notes.py <项目根> --write   # �
   - `field`：按 `th [data-field="<name>"]` → `.ant-descriptions-item-label [data-field="<name>"]` → `.ant-descriptions-item-content [data-field="<name>"]` → 排除 `.proto-field-control` 与 `td [data-field]` 的 `[data-field="<name>"]` 顺序取首个可见元素。
   - `input`：按 `.proto-field-control[data-field="<name>"]` → 回退 `.ant-form-item-label [data-field="<name>"]` 取首个可见元素（绝不命中 `th` 或 `td`；`QueryCard` 折叠项因 `display: none` 不可见时自动跳过，待点「展开」后重扫再挂）。
   - `action`：匹配 `[data-operation="<name>"]:not([data-ignore-anchor="true"])` 取首个可见元素。
-  - `page`：不查找控件节点，按 `pageName` 归入右下角面板顶部内联展开。
+  - `page`：不查找控件节点，按 `pageName` 归入左下角面板顶部内联展开。
 - **冷启动与常驻监听**：
   - 获取并解析 `notes.md` 后立即首帧扫描，无固定轮询时间上限。
   - 在 `document.body` 挂载**常驻 `MutationObserver`**，监听 `{ childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'data-page'] }`，配合 `requestAnimationFrame`（或 150ms 节流）以及 `resize` / 捕获阶段 `scroll` 事件刷新位置，自然覆盖预打包大脚本冷加载、路由切换、弹窗开合、分步表单与筛选区折叠切换。
@@ -212,7 +212,7 @@ python $BUNDLE/scripts/python/prototype-mark-notes.py <项目根> --write   # �
 
 ## 运行时缺口提示
 
-- **面板全量可读**：只要 `notes.md` 存在且解析完成，右下角「本页 N 条备注」面板中的 `N` 与列表必须涵盖当前页面的全部条目（包含页面级规则、折叠控件、未打开弹窗内控件、非当前角色/步骤隐藏控件以及模板暂缺锚点的控件），不得因当前未渲染而从面板消失。
+- **面板全量可读**：只要 `notes.md` 存在且解析完成，左下角「本页 N 条备注」面板中的 `N` 与列表必须涵盖当前页面的全部条目（包含页面级规则、折叠控件、未打开弹窗内控件、非当前角色/步骤隐藏控件以及模板暂缺锚点的控件），不得因当前未渲染而从面板消失。
 - **本地调试告警条件**：仅当 `location.hostname === 'localhost' || location.hostname === '127.0.0.1'` 或 URL 查询参数含 `?mark=1` 时，按当前页面汇总输出一条 `console.warn`，写明 `[页面名]` 及未命中 DOM 的 `(编号, 控件名, 锚点[, 容器])`；线上公开域名默认保持控制台静默。
 - **页面根缺失**：页面找不到 `[data-page]` 时整页跳过角标挂载，仅在调试模式下 `console.warn` 报告。
 - **组件缺口处理**：确认因模板共享组件未输出锚点导致无法挂标时，保持业务页面 `.jsx` 与共享组件只读不动，Mark 任务内只将缺失组件与字段/按钮名记入交付缺口清单；如需修改共享组件，必须另开 Prototype 维护任务并重跑一致性检查。
@@ -220,14 +220,14 @@ python $BUNDLE/scripts/python/prototype-mark-notes.py <项目根> --write   # �
 ## 角标浮窗交互
 
 1. 角标与浮窗以原生 DOM `position: fixed` 挂载到 `document.body`，不插进目标元素内部，不修改目标元素 class、属性或 DOM 结构；按视口裁剪只绘制进入当前可视区域的角标。
-2. 固定四层 `z-index` 与配色：虚线高亮框 `9994`、角标 `9995`、右下角索引 `9996`、浮窗 `9999`；主色 `#0e6e63`，纸底 `#faf7f1` / `#fdfbf7`，边框 `#e2dcd0`。
+2. 固定四层 `z-index` 与配色：虚线高亮框 `9994`、角标 `9995`、左下角索引 `9996`、浮窗 `9999`；主色 `#0e6e63`，纸底 `#faf7f1` / `#fdfbf7`，边框 `#e2dcd0`。
 3. 角标贴在所标控件右上角外侧（`top = max(4, rect.top - 8)`，`left = min(innerWidth - 26, rect.right - 8)`）；尺寸 `min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px`，两位数自动加宽；hover 时 `title` 显示「编号 控件名」，支持键盘 Tab 聚焦与 `Enter` / 空格键展开。
 4. 浮窗宽度 `420px`、最大高度 `min(70vh, 560px)`，由点击角标或面板条目打开；再点同一角标、点击页面空白、点关闭按钮 `×` 或按 `Esc` 关闭；同一时刻只开一个浮窗。
 5. 浮窗默认放在控件下方 `8px`、右缘贴近控件右缘；左侧或右侧越界自动水平纠偏，下方越界上翻到控件上方，仍不足时贴视口边缘 `8px` 留白，不溢出屏幕。
 6. 浮窗打开期间给对应目标控件叠加 `1.5px dashed #0e6e63` 高亮框（`pointer-events: none`），不拦截业务点击，并随页面滚动或尺寸变化更新框体坐标。
 7. 弹窗或抽屉打开时，只展示可见弹层内部控件的角标，遮罩下的页面角标同步隐藏；关闭弹层后自动恢复。
 8. 同一标注只有一类内容时直接列出条目，不渲染 tab；有两类及以上时渲染完整类别名 tab（默认选中第一类）。
-9. 右下角常驻「本页 N 条备注」按钮：展开后顶部先展示 `notes.md` 解析异常清单（如有，红字提醒），再内联展开全部 `page` 级条目内容，最后逐条列出当前页全部控件条目；点击当前已渲染控件直达定位浮窗并高亮控件，点击当前未渲染控件打开无高亮框的靠右下/居中阅读浮窗（或面板内展开），确保不切状态也能读完规范。
+9. 左下角常驻「本页 N 条备注」按钮：展开后顶部先展示 `notes.md` 解析异常清单（如有，红字提醒），再内联展开全部 `page` 级条目内容，最后逐条列出当前页全部控件条目；点击当前已渲染控件直达定位浮窗并高亮控件，点击当前未渲染控件打开无高亮框的靠左下/居中阅读浮窗（或面板内展开），确保不切状态也能读完规范。备注面板标题右侧提供「隐藏标签／展示标签」按钮，点击后只切换当前页面全部角标的显隐，不影响备注面板、浮窗阅读和未渲染条目的面板可见性；隐藏标签时同时关闭当前浮窗与高亮框。
 
 ## 交付两版
 

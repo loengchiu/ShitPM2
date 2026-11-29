@@ -9,5 +9,10 @@ export const ROLES = [
 export { RoleContext, useRole };
 
 export function canSeeMenu(role, route) {
-  return !route.roles || route.roles.includes(role.key);
+  return !route?.roles || !role || route.roles.includes(role.key);
+}
+
+export function canAccessRoute(role, route) {
+  if (!route || !route.path || route.path === '*') return false;
+  return canSeeMenu(role, route);
 }

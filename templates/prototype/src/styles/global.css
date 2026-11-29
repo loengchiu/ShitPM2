@@ -9,78 +9,121 @@ body,
 .app-header {
   display: flex;
   align-items: center;
-  gap: 24px;
-  height: 56px;
-  padding: 0 16px;
+  justify-content: space-between;
+  gap: var(--vben-space-md);
+  top: 0;
+  left: var(--vben-sidebar-width);
+  height: var(--vben-header-height);
+  padding: 0 var(--vben-space-lg);
   line-height: normal;
+  font-size: var(--vben-font-body);
+}
+
+.header-crumb {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: var(--vben-font-body);
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--vben-space-sm);
+  height: var(--vben-header-height);
+  padding: 0 var(--vben-space-lg);
   font-weight: 600;
-  font-size: 20px;
+  font-size: var(--vben-font-subheading);
   white-space: nowrap;
   line-height: 1;
+  overflow: hidden;
+}
+
+.brand span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .brand-logo {
-  height: 30px;
+  height: 24px;
   width: auto;
 }
 
 .user-info {
-  font-size: 14px;
-}
-
-.module-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
-}
-
-.module-tab {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  border: none;
-  background: transparent;
-  padding: 6px 12px;
-  border-radius: 6px;
-  font-size: 15px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: all 0.2s;
+  font-size: var(--vben-font-body);
 }
 
 .page-tabs-bar {
-  padding: 8px 16px 0;
+  top: var(--vben-header-height);
+  left: var(--vben-sidebar-width);
+  height: var(--vben-tabs-height);
+  padding: 0 var(--vben-space-md);
   overflow: hidden;
+  display: flex;
+  align-items: center;
 }
 
 .page-tabs-bar .ant-tabs-nav {
   margin: 0;
+  width: 100%;
+}
+
+.page-tabs-bar .ant-tabs-nav::before {
+  display: none;
 }
 
 .page-tabs-bar .ant-tabs-nav-wrap {
   overflow-x: auto;
 }
 
+.page-tabs-bar .ant-tabs-nav-list {
+  align-items: center;
+}
+
 .page-tabs-bar .ant-tabs-tab {
-  padding: 4px 8px !important;
-  border-radius: 6px 6px 0 0;
-  font-size: 12px;
+  margin: 0 !important;
+  padding: var(--vben-space-xs) var(--vben-space-sm) !important;
+  border: 0 !important;
+  border-radius: var(--vben-radius-sm) !important;
+  background: transparent !important;
+  font-size: var(--vben-font-body);
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.page-tabs-bar .ant-tabs-tab + .ant-tabs-tab {
+  margin-left: var(--vben-space-xs) !important;
+}
+
+.page-tabs-bar .ant-tabs-tab:hover {
+  background: var(--vben-color-bg-layout) !important;
+}
+
+.page-tabs-bar .ant-tabs-tab-active {
+  background: var(--vben-color-primary-soft) !important;
+}
+
+.page-tabs-bar .ant-tabs-tab .ant-tabs-tab-btn {
+  color: var(--vben-color-text-secondary);
+}
+
+.page-tabs-bar .ant-tabs-tab-active .ant-tabs-tab-btn {
+  color: var(--vben-color-primary);
+}
+
+.page-tabs-bar .ant-tabs-tab-remove {
+  margin-left: var(--vben-space-xs);
+  color: var(--vben-color-text-tertiary);
 }
 
 .content-wrap {
   display: flex;
   flex-direction: column;
-  margin-left: 240px;
-  padding: 113px 24px 16px;
+  margin-left: var(--vben-sidebar-width);
+  padding: calc(var(--vben-header-height) + var(--vben-tabs-height) + var(--vben-space-lg)) var(--vben-space-xl)
+    var(--vben-space-lg);
   min-height: 100vh;
   box-sizing: border-box;
 }
@@ -89,15 +132,12 @@ body,
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
+  gap: var(--vben-space-lg);
   min-height: 0;
 }
 
-.page-content > * {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  gap: 16px;
+.page-content > * .ant-card + .ant-card {
+  margin-top: var(--vben-space-lg);
 }
 
 .ant-menu-light .ant-menu-item-selected,
@@ -106,10 +146,12 @@ body,
 }
 
 .page-footer {
+  flex: 0 0 auto;
+  margin-top: auto;
   text-align: right;
-  font-size: 14px;
-  color: rgba(0, 0, 0, 0.45);
-  padding: 4px 0;
+  font-size: var(--vben-font-body);
+  color: var(--vben-color-text-tertiary);
+  padding: var(--vben-space-xs) 0;
 }
 
 .page-actions {
@@ -141,14 +183,14 @@ body,
 }
 
 .page-title {
-  font-size: 20px;
+  font-size: var(--vben-font-heading);
   font-weight: 600;
-  margin: 0 0 4px;
+  margin: 0 0 var(--vben-space-xs);
 }
 
 .page-sub {
-  color: rgba(0, 0, 0, 0.45);
-  font-size: 13px;
+  color: var(--vben-color-text-secondary);
+  font-size: var(--vben-font-body);
   margin: 0;
 }
 
@@ -160,15 +202,15 @@ body,
 }
 
 .proto-metric-card-value {
-  font-size: 26px;
+  font-size: var(--vben-font-display);
   font-weight: 600;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
 
 .proto-metric-card-trend {
-  margin-top: 8px;
-  font-size: 12px;
+  margin-top: var(--vben-space-sm);
+  font-size: var(--vben-font-caption);
 }
 
 .proto-icon-badge {
@@ -177,8 +219,8 @@ body,
   justify-content: center;
   width: 32px;
   height: 32px;
-  border-radius: 6px;
-  font-size: 16px;
+  border-radius: var(--vben-radius);
+  font-size: var(--vben-font-subheading);
 }
 
 .proto-toolbar {
@@ -192,8 +234,19 @@ body,
 
 .proto-toolbar-main {
   flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
   min-width: 0;
   overflow-x: auto;
+}
+
+.proto-toolbar-inline-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
 }
 
 .proto-toolbar-main .ant-form-inline {
@@ -242,19 +295,67 @@ body,
   white-space: nowrap;
 }
 
+/* 组件内部写死的字号统一收到六档语汇（Steps 标题与描述、Tag、Badge 计数） */
+.ant-steps .ant-steps-item-title,
+.ant-steps .ant-steps-item-description,
+.ant-tag,
+.ant-badge .ant-badge-count,
+.ant-badge .ant-scroll-number {
+  font-size: var(--vben-font-caption);
+}
+
+.ant-steps .ant-steps-item-title {
+  font-size: var(--vben-font-body);
+}
+
 .page-action-bar {
   position: sticky;
   bottom: 0;
+  flex: 0 0 auto;
   margin-top: auto;
   margin-left: -24px;
   margin-right: -24px;
   margin-bottom: -16px;
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
   align-items: center;
   gap: 12px;
   padding: 12px 24px;
   z-index: 50;
+}
+
+.page-action-footer {
+  font-size: var(--vben-font-caption);
+  color: var(--vben-color-text-tertiary);
+}
+
+.page-action-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+/* 底部操作栏自带研发单位信息，页脚不再重复渲染 */
+.page-content > .page-footer:has(+ .page-action-bar) {
+  display: none;
+}
+
+.page-footer + .page-action-bar {
+  margin-top: 0;
+}
+
+
+.proto-bare-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.proto-bare-section-title {
+  font-size: var(--vben-font-subheading);
+  font-weight: 600;
 }
 
 .detail-list table,
@@ -267,12 +368,46 @@ body,
   min-width: 120px;
 }
 
+.detail-list .ant-descriptions-item-label > span,
+.detail-list-textarea .ant-descriptions-item-label > span,
+.detail-list .ant-descriptions-item-label [data-field],
+.detail-list-textarea .ant-descriptions-item-label [data-field] {
+  display: block;
+  width: 100%;
+}
+
 .detail-list .ant-descriptions-item-label {
   width: 17% !important;
 }
 
 .detail-list .ant-descriptions-item-content {
+  width: auto !important;
+}
+
+.detail-list.detail-list-cols-1 .ant-descriptions-item-content[colspan="1"] {
+  width: 83% !important;
+}
+
+.detail-list.detail-list-cols-2 .ant-descriptions-item-content[colspan="1"] {
   width: 33% !important;
+}
+
+.detail-list.detail-list-cols-3 .ant-descriptions-item-label {
+  width: 15% !important;
+  min-width: 148px;
+}
+
+.detail-list.detail-list-cols-3 .ant-descriptions-item-content[colspan="1"] {
+  width: 18.3333% !important;
+}
+
+.detail-list.detail-list-cols-4 .ant-descriptions-item-label {
+  width: 12% !important;
+  min-width: 108px;
+}
+
+.detail-list.detail-list-cols-4 .ant-descriptions-item-content[colspan="1"] {
+  width: 13% !important;
 }
 
 .detail-list-textarea .ant-descriptions-item-label {
@@ -281,6 +416,103 @@ body,
 
 .detail-list-textarea .ant-descriptions-item-content {
   width: 83% !important;
+}
+
+.ant-modal .detail-list-card,
+.ant-modal .detail-list-textarea-card,
+.ant-modal .proto-form-section,
+.ant-drawer .detail-list-card,
+.ant-drawer .detail-list-textarea-card,
+.ant-drawer .proto-form-section {
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+.ant-modal .detail-list-card > .ant-card-body,
+.ant-modal .detail-list-textarea-card > .ant-card-body,
+.ant-modal .proto-form-section > .ant-card-body,
+.ant-drawer .detail-list-card > .ant-card-body,
+.ant-drawer .detail-list-textarea-card > .ant-card-body,
+.ant-drawer .proto-form-section > .ant-card-body {
+  padding: 0 !important;
+}
+
+.ant-modal .detail-list-card > .ant-card-head,
+.ant-modal .detail-list-textarea-card > .ant-card-head,
+.ant-modal .proto-form-section > .ant-card-head,
+.ant-drawer .detail-list-card > .ant-card-head,
+.ant-drawer .detail-list-textarea-card > .ant-card-head,
+.ant-drawer .proto-form-section > .ant-card-head {
+  padding-inline: 0 !important;
+  min-height: 36px;
+}
+
+.ant-modal .detail-list .ant-descriptions-item-label,
+.ant-modal .detail-list-textarea .ant-descriptions-item-label,
+.ant-drawer .detail-list .ant-descriptions-item-label,
+.ant-drawer .detail-list-textarea .ant-descriptions-item-label {
+  width: 132px !important;
+  min-width: 112px;
+}
+
+.ant-modal .detail-list .ant-descriptions-item-content,
+.ant-modal .detail-list .ant-descriptions-item-content[colspan],
+.ant-modal .detail-list-textarea .ant-descriptions-item-content,
+.ant-drawer .detail-list .ant-descriptions-item-content,
+.ant-drawer .detail-list .ant-descriptions-item-content[colspan],
+.ant-drawer .detail-list-textarea .ant-descriptions-item-content {
+  width: auto !important;
+}
+
+.ant-modal-body > .detail-list-bare + .ant-form,
+.ant-modal-body > .detail-list-bare + .proto-form-section-bare,
+.ant-modal-body > .detail-list-card + .ant-form,
+.ant-modal-body > .detail-list-textarea-bare + .ant-form,
+.ant-modal-body > .detail-list-textarea-bare + .proto-form-section-bare,
+.ant-modal-body > .detail-list-textarea-card + .ant-form,
+.ant-modal .detail-list-bare + .detail-list-bare,
+.ant-modal .detail-list-bare + .detail-list-textarea-bare,
+.ant-modal .detail-list-textarea-bare + .detail-list-bare,
+.ant-modal .detail-list-bare + .proto-form-section-bare,
+.ant-modal .detail-list-textarea-bare + .proto-form-section-bare,
+.ant-modal .proto-form-section-bare + .proto-form-section-bare,
+.ant-drawer-body > .detail-list-bare + .ant-form,
+.ant-drawer-body > .detail-list-bare + .proto-form-section-bare,
+.ant-drawer-body > .detail-list-textarea-bare + .ant-form,
+.ant-drawer-body > .detail-list-textarea-bare + .proto-form-section-bare,
+.ant-drawer .detail-list-bare + .detail-list-bare,
+.ant-drawer .detail-list-bare + .detail-list-textarea-bare,
+.ant-drawer .detail-list-textarea-bare + .detail-list-bare,
+.ant-drawer .detail-list-bare + .proto-form-section-bare,
+.ant-drawer .detail-list-textarea-bare + .proto-form-section-bare,
+.ant-drawer .proto-form-section-bare + .proto-form-section-bare {
+  margin-top: 16px;
+}
+
+/* 详情信息块：不画表格网格，只用行分隔线；标签弱化、值为主（§4.1 边框只做分隔） */
+.detail-list .ant-descriptions-row > td,
+.detail-list-textarea .ant-descriptions-row > td {
+  padding-block: var(--vben-space-sm);
+  vertical-align: top;
+}
+
+.detail-list .ant-descriptions-row:not(:last-child) > td,
+.detail-list-textarea .ant-descriptions-row:not(:last-child) > td {
+  border-bottom: 1px solid var(--vben-color-border-secondary);
+}
+
+.detail-list .ant-descriptions-item-label,
+.detail-list-textarea .ant-descriptions-item-label {
+  color: var(--vben-color-text-secondary);
+  font-size: var(--vben-font-caption);
+  padding-inline-end: var(--vben-space-md);
+}
+
+.detail-list .ant-descriptions-item-content,
+.detail-list-textarea .ant-descriptions-item-content {
+  color: var(--vben-color-text);
+  font-size: var(--vben-font-body);
 }
 
 @media (max-width: 640px) {
@@ -292,34 +524,30 @@ body,
     justify-content: flex-end;
   }
   .app-header {
-    gap: 8px;
-    padding: 0 12px;
+    gap: var(--vben-space-sm);
+    padding: 0 var(--vben-space-md);
   }
   .brand span,
   .user-info span {
     display: none;
   }
-  .module-tabs {
-    gap: 0;
-  }
-  .module-tab {
-    padding: 6px 8px;
-    font-size: 0;
-  }
   .ant-layout-sider {
     display: none;
   }
+  .app-header {
+    left: 0;
+  }
   .page-tabs-bar {
     left: 0 !important;
-    padding-inline: 12px;
+    padding-inline: var(--vben-space-md);
   }
   .content-wrap {
     margin-left: 0;
-    padding-inline: 16px;
+    padding-inline: var(--vben-space-lg);
   }
   .page-action-bar {
-    margin-left: -16px;
-    margin-right: -16px;
+    margin-left: calc(-1 * var(--vben-space-lg));
+    margin-right: calc(-1 * var(--vben-space-lg));
   }
   .detail-list .ant-descriptions-view,
   .detail-list-textarea .ant-descriptions-view {

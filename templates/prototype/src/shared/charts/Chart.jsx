@@ -1,16 +1,9 @@
 import { useEffect, useMemo, useRef } from 'react';
 import * as echarts from 'echarts';
-import { Button, Empty, Result, Spin } from 'antd';
-import { useDataState } from '../ui/contexts.jsx';
+import { Empty, Spin } from 'antd';
 
-export const chartPalette = ['#1677ff', '#52c41a', '#faad14', '#ff4d4f', '#13c2c2', '#722ed1'];
-
-export const chartAxis = {
-  axisLine: { lineStyle: { color: '#d9d9d9' } },
-  axisTick: { lineStyle: { color: '#d9d9d9' } },
-  axisLabel: { color: 'rgba(0, 0, 0, 0.45)' },
-  splitLine: { lineStyle: { color: '#f0f0f0' } },
-};
+// 图表色板与坐标轴只从视觉 token 派生，页面统一从 shared/ui 或本文件引用
+export { chartPalette, chartAxis } from '../../theme/vben.js';
 
 function safeSerialize(value) {
   try {
@@ -20,24 +13,14 @@ function safeSerialize(value) {
   }
 }
 
-export function Chart({ option, height = 280, className = '', stateful = true }) {
+export function Chart({ option, height = 280, className = '', loading = false }) {
   const containerRef = useRef(null);
   const instanceRef = useRef(null);
-  const { state: dataState, onRetry } = useDataState();
 
   const optionSignature = useMemo(() => safeSerialize(option), [option]);
   const stableOption = useMemo(() => option, [optionSignature]);
 
-  const effectiveState = stateful ? dataState : 'normal';
-
   useEffect(() => {
-    if (effectiveState !== 'normal' && effectiveState !== 'loading') {
-      if (instanceRef.current) {
-        instanceRef.current.dispose();
-        instanceRef.current = null;
-      }
-      return undefined;
-    }
     if (!containerRef.current || !stableOption) return undefined;
     if (!instanceRef.current) {
       instanceRef.current = echarts.init(containerRef.current);
@@ -50,7 +33,7 @@ export function Chart({ option, height = 280, className = '', stateful = true })
     return () => {
       window.removeEventListener('resize', onResize);
     };
-  }, [stableOption, effectiveState]);
+  }, [stableOption]);
 
   useEffect(() => {
     return () => {
@@ -61,7 +44,7 @@ export function Chart({ option, height = 280, className = '', stateful = true })
     };
   }, []);
 
-  if (effectiveState === 'empty') {
+  if (!stableOption) {
     return (
       <div className={className} style={{ height, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无图表数据" />
@@ -69,24 +52,8 @@ export function Chart({ option, height = 280, className = '', stateful = true })
     );
   }
 
-  if (effectiveState === 'error') {
-    return (
-      <div className={className} style={{ minHeight: height, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <Result
-          status="error"
-          title="图表加载失败"
-          extra={
-            <Button size="small" data-ignore-anchor="true" onClick={onRetry}>
-              重新加载
-            </Button>
-          }
-        />
-      </div>
-    );
-  }
-
   return (
-    <Spin spinning={effectiveState === 'loading'}>
+    <Spin spinning={loading}>
       <div
         ref={containerRef}
         role="img"

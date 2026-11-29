@@ -320,9 +320,9 @@
     var vw = window.innerWidth;
     var vh = window.innerHeight;
     if (!rect) {
-      var reserveRight = indexOpen && vw >= 820 ? 344 : 16;
-      var reserveBottom = indexOpen && vw < 820 ? 16 : 54;
-      var fallbackLeft = Math.max(GAP, Math.min(vw - pw - reserveRight, vw - pw - GAP));
+      var reserveLeft = indexOpen && vw >= 820 ? 344 : 16;
+      var reserveBottom = indexOpen ? 16 : 54;
+      var fallbackLeft = Math.max(GAP, Math.min(reserveLeft, vw - pw - GAP));
       var fallbackTop = Math.max(GAP, vh - ph - reserveBottom);
       return { top: fallbackTop, left: fallbackLeft };
     }
@@ -412,6 +412,7 @@
       openUid: null,
       activeTab: 0,
       indexOpen: false,
+      badgesHidden: false,
       lastPopupSig: "",
       lastIndexSig: "",
       warnedMissingSig: "",
@@ -467,6 +468,7 @@
 
     function renderBadges() {
       badgesLayer.textContent = "";
+      if (state.badgesHidden) return;
       var controlEntries = state.pageEntries.filter(function (e) {
         return e.anchor !== "page";
       });
@@ -600,6 +602,7 @@
       var sig = [
         state.pageName,
         state.indexOpen ? 1 : 0,
+        state.badgesHidden ? 1 : 0,
         state.openUid === null ? "" : state.openUid,
         parsed.issues.length,
         renderedMask,
@@ -619,7 +622,22 @@
         var panel = createEl("div", "pm-index-panel");
         panel.setAttribute("role", "dialog");
         panel.setAttribute("aria-label", "本页备注");
-        panel.appendChild(createEl("div", "pm-index-head", "本页 " + count + " 条备注"));
+        var head = createEl("div", "pm-index-head");
+        head.appendChild(createEl("span", "pm-index-head-title", "本页 " + count + " 条备注"));
+
+        var badgesToggle = createEl(
+          "button",
+          "pm-badges-toggle",
+          state.badgesHidden ? "展示标签" : "隐藏标签"
+        );
+        badgesToggle.type = "button";
+        badgesToggle.addEventListener("click", function () {
+          state.badgesHidden = !state.badgesHidden;
+          if (state.badgesHidden) state.openUid = null;
+          renderAll();
+        });
+        head.appendChild(badgesToggle);
+        panel.appendChild(head);
 
         if (parsed.issues.length > 0) {
           var issueBox = createEl("div", "pm-issue");

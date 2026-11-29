@@ -20,6 +20,7 @@ from shared_md import load_sibling
 EXCLUDED_DIRS = {".pages-upload", "dist", "node_modules", "prototype-p0", "vendor"}
 FIXTURE_SOURCE_PREFIXES = ("modules/demo/",)
 CLASSIFICATION_TYPES = ("deterministic_conflicts",)
+MANUAL_ANCHOR_RE = re.compile(r"(?<![A-Za-z0-9_-])(data-(?:page|field|operation|state))\s*=")
 
 
 def _empty_classification() -> dict[str, list[dict[str, Any]]]:
@@ -113,6 +114,64 @@ def _strip_js_comments(text: str) -> str:
         output.append(ch)
         idx += 1
     return "".join(output)
+
+
+def _strip_comments_and_strings(text: str) -> str:
+    clean = _strip_js_comments(text)
+    output: list[str] = []
+    state = "normal"
+    escaped = False
+    for ch in clean:
+        if state == "normal":
+            output.append(ch)
+            if ch == "'":
+                state = "single"
+            elif ch == '"':
+                state = "double"
+            elif ch == "`":
+                state = "template"
+            continue
+        output.append("\n" if ch == "\n" else " ")
+        if escaped:
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif (state == "single" and ch == "'") or (state == "double" and ch == '"') or (state == "template" and ch == "`"):
+            state = "normal"
+    return "".join(output)
+
+
+def _find_manual_dom_anchors(proto_src: Path, root: Path) -> list[dict[str, Any]]:
+    modules_dir = proto_src / "modules"
+    if not modules_dir.is_dir():
+        return []
+    conflicts: list[dict[str, Any]] = []
+    for path in sorted(modules_dir.rglob("*")):
+        if not path.is_file() or path.suffix.lower() not in {".js", ".jsx", ".ts", ".tsx"}:
+            continue
+        if any(part in EXCLUDED_DIRS for part in path.parts):
+            continue
+        rel_src = path.relative_to(proto_src).as_posix()
+        if rel_src.startswith(FIXTURE_SOURCE_PREFIXES):
+            continue
+        try:
+            raw_text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ValueError(f"业务源码无法读取: {path}: {exc}") from exc
+        clean = _strip_comments_and_strings(raw_text)
+        rel_root = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
+        for match in MANUAL_ANCHOR_RE.finditer(clean):
+            attr = match.group(1)
+            line_no = clean.count("\n", 0, match.start()) + 1
+            conflicts.append(_item(
+                "manual_dom_anchor",
+                f"业务页面禁止手写 DOM 锚点属性 {attr}（应由壳层或共享组件自动输出）",
+                entity_type="anchor",
+                name=attr,
+                source=rel_root,
+                extra={"line": line_no},
+            ))
+    return conflicts
 
 
 class _JsParser:
@@ -489,6 +548,7 @@ def _run(root: Path, prototype_src: Path | None = None, design_manifest: Path | 
     source["fixture_files"] = fixture_files
     expected = _expected_sets(index)
     classification = _empty_classification()
+    classification["deterministic_conflicts"].extend(_find_manual_dom_anchors(proto_src, root))
     fixture_routes: list[str] = []
     shell_home_routes: list[str] = []
 

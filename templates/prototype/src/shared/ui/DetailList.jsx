@@ -1,5 +1,5 @@
-import { Button, Card, Descriptions, Empty, Result, Skeleton } from 'antd';
-import { useDataState, useRole } from './contexts.jsx';
+import { Card, Descriptions, Empty, Skeleton } from 'antd';
+import { useRole } from './contexts.jsx';
 import { injectOperationAnchors } from './anchors.jsx';
 
 function formatDetailValue(value) {
@@ -15,46 +15,36 @@ export default function DetailList({
   items = [],
   variant = 'pair',
   column,
-  stateful = true,
+  card = true,
+  loading = false,
   className = '',
 }) {
   const role = useRole();
-  const { state: dataState, onRetry } = useDataState();
   const effectiveColumn = column !== undefined ? column : variant === 'pair' ? 2 : 1;
   const listClass = variant === 'pair' ? 'detail-list' : 'detail-list-textarea';
-  const effectiveState = stateful ? dataState : 'normal';
+  const colClass = variant === 'pair' && typeof effectiveColumn === 'number'
+    ? ` detail-list-cols-${effectiveColumn}`
+    : '';
   const anchoredExtra = injectOperationAnchors(extra);
-
-  if (effectiveState === 'loading') {
-    return (
-      <Card className={`${listClass}-card ${className}`} title={title} extra={anchoredExtra} style={{ marginBottom: 16 }}>
-        <Skeleton active paragraph={{ rows: 3 }} />
+  const wrapCard = (content, useCardHeader = true) =>
+    card ? (
+      <Card
+        className={`${listClass}-card ${className}`}
+        title={useCardHeader ? title : undefined}
+        extra={useCardHeader ? anchoredExtra : undefined}
+      >
+        {content}
       </Card>
+    ) : (
+      <div className={`${listClass}-bare ${className}`}>{content}</div>
     );
+
+  if (loading) {
+    return wrapCard(<Skeleton active paragraph={{ rows: 3 }} />);
   }
 
-  if (effectiveState === 'empty') {
-    return (
-      <Card className={`${listClass}-card ${className}`} title={title} extra={anchoredExtra} style={{ marginBottom: 16 }}>
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无详情数据" />
-      </Card>
-    );
-  }
-
-  if (effectiveState === 'error') {
-    return (
-      <Card className={`${listClass}-card ${className}`} title={title} extra={anchoredExtra} style={{ marginBottom: 16 }}>
-        <Result
-          status="error"
-          title="详情加载失败"
-          extra={
-            <Button size="small" data-ignore-anchor="true" onClick={onRetry}>
-              重新加载
-            </Button>
-          }
-        />
-      </Card>
-    );
+  if (!items || items.length === 0) {
+    return wrapCard(<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无详情数据" />);
   }
 
   const visibleItems = (items || []).filter((it) => !it.roles || it.roles.includes(role.key));
@@ -77,16 +67,24 @@ export default function DetailList({
     };
   });
 
-  return (
-    <Card className={`${listClass}-card ${className}`} style={{ marginBottom: 16 }}>
-      <Descriptions
-        className={listClass}
-        title={title}
-        extra={anchoredExtra}
-        bordered
-        column={effectiveColumn}
-        items={descItems}
-      />
-    </Card>
+  if (effectiveColumn > 1 && descItems.length > 0 && descItems.every((item) => typeof item.span !== 'string')) {
+    const totalSpan = descItems.reduce((sum, item) => sum + (Number(item.span) || 1), 0);
+    const remainder = totalSpan % effectiveColumn;
+    const lastIndex = descItems.length - 1;
+    if (remainder !== 0 && descItems[lastIndex].span === undefined) {
+      descItems[lastIndex] = { ...descItems[lastIndex], span: effectiveColumn - remainder + 1 };
+    }
+  }
+
+  return wrapCard(
+    <Descriptions
+      className={`${listClass}${colClass}`}
+      title={card ? undefined : title}
+      extra={card ? undefined : anchoredExtra}
+      column={effectiveColumn}
+      colon={false}
+      items={descItems}
+    />,
+    true,
   );
 }

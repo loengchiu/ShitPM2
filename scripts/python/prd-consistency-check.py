@@ -154,7 +154,7 @@ def _split_state_tokens(raw: str) -> list:
 SECTION_ALIASES = {
     "详细需求说明": ["详细需求说明", "详细需求", "需求说明", "详细需求规格", "需求详细说明"],
     "数据字典": ["数据字典", "字段定义", "字段清单", "字段列表", "数据项定义", "数据与字段定义"],
-    "页面说明": ["页面说明", "页面清单", "页面列表", "页面规划", "页面目录"],
+    "页面说明": ["页面说明", "页面列表", "页面规划", "页面目录"],
     "状态机": ["状态机", "状态定义", "状态流转", "规则与状态定义"],
     "权限汇总": ["权限汇总", "权限定义", "权限规则", "权限矩阵", "权限"],
 }
@@ -225,20 +225,23 @@ def _lines_in_ranges(content: str, ranges: list) -> str:
     return "\n".join(result)
 
 
-# ── PRD 对象单元结构定位 ───────────────────────────────────────
+# ── PRD 页面结构定位 ───────────────────────────────────────────
 
-REQUIRED_MODULE_HEADINGS = ("模块概览", "页面功能")
-REQUIRED_OBJECT_UNIT_SLOTS = ("业务过程", "对象规则", "验收场景")
-OBJECT_UNIT_SLOT_HEADINGS = (
-    "业务过程", "状态迁移", "对象规则", "异常与边界", "验收场景", "待确认",
-)
-OPTIONAL_OBJECT_UNIT_HEADINGS = ("共用规则", "跨对象异常", "角色与能力矩阵")
 PRD_MODULE_SECTION_HEADINGS = (
     "功能需求", "详细需求说明", "详细需求", "需求说明", "详细需求规格", "需求详细说明",
 )
+MODULE_PUBLIC_RULES_HEADING = "模块公共规则"
+ROLE_PERMISSION_HEADING = "角色权限"
+PAGE_BASE_RULES_HEADING = "页面基础规则"
+ACCEPTANCE_HEADING = "验收场景"
+FIELD_SPEC_HEADING = "字段规格"
+PAGE_REQUIRED_KEYS = ("菜单路径", "适用角色", "可见数据范围")
+PAGE_HEADING_PATTERN = re.compile(r"^\d+\.\d+\.\d+\s+\S+")
 STRUCTURE_CONTAINER_HEADINGS = (
-    "模块概览", "功能概述", "对象关系", "角色与能力矩阵", "页面清单",
-    "共用规则", "页面功能", "跨对象异常",
+    MODULE_PUBLIC_RULES_HEADING, PAGE_BASE_RULES_HEADING, FIELD_SPEC_HEADING,
+    "页面操作", "导入导出规格", ACCEPTANCE_HEADING, ROLE_PERMISSION_HEADING,
+    "业务主流程", "核心状态流转", "跨页共用规则", "跨页异常处理",
+    "业务流转", "字段口径", "导入导出",
 )
 
 
@@ -270,175 +273,282 @@ def _is_structure_heading(title: str) -> bool:
     return any(_title_matches(normalized, name) for name in STRUCTURE_CONTAINER_HEADINGS)
 
 
-def _is_object_unit_slot_heading(title: str) -> bool:
-    normalized = strip_heading_number(str(title or "")).strip()
-    return any(_title_matches(normalized, name) for name in OBJECT_UNIT_SLOT_HEADINGS)
-
-
-def _direct_slot_names(headings: list, index: int) -> list:
-    """读取对象单元标题下的直接子槽位，不把其他章节的同名标题算进来。"""
+def _range_end(headings: list, index: int) -> int | None:
     heading = headings[index]
-    slots = []
     for next_heading in headings[index + 1:]:
         if next_heading["level"] <= heading["level"]:
+            return next_heading["line"]
+    return None
+
+
+def _direct_child_headings(headings: list, index: int) -> list:
+    heading = headings[index]
+    end = _range_end(headings, index)
+    return [
+        item for item in headings[index + 1:]
+        if item["level"] == heading["level"] + 1
+        and (end is None or item["line"] < end)
+    ]
+
+
+def _child_named(headings: list, parent_index: int, name: str):
+    for child in _direct_child_headings(headings, parent_index):
+        if _title_matches(child.get("title", ""), name):
+            return child
+    return None
+
+
+def _tables_under(headings: list, tables: list, heading: dict) -> list:
+    end = None
+    for item in headings:
+        if item["line"] > heading["line"] and item["level"] <= heading["level"]:
+            end = item["line"]
             break
-        if next_heading["level"] != heading["level"] + 1:
-            continue
-        for slot in OBJECT_UNIT_SLOT_HEADINGS:
-            if _title_matches(next_heading.get("title", ""), slot) and slot not in slots:
-                slots.append(slot)
-                break
-    return slots
+    return [
+        table for table in tables
+        if heading["line"] <= table.get("line_offset", 0) < (end or float("inf"))
+    ]
 
 
-def _find_module_scope_ranges(headings: list) -> list:
-    """定位功能需求下的模块范围，避免把附录示例对象当作真实对象单元。"""
-    ranges = []
-    seen_starts = set()
-
-    def add_range(heading):
-        line = heading["line"]
-        if line in seen_starts:
-            return
-        end = None
-        for next_heading in headings:
-            if next_heading["line"] > line and next_heading["level"] <= heading["level"]:
-                end = next_heading["line"]
-                break
-        ranges.append((line, end, heading["level"]))
-        seen_starts.add(line)
-
-    # 常规结构：功能需求或详细需求章节下的直接模块标题。
-    for start, end, section_level in _find_named_heading_ranges(headings, PRD_MODULE_SECTION_HEADINGS):
-        for heading in headings:
-            if heading["line"] <= start:
-                continue
-            if end is not None and heading["line"] >= end:
-                continue
-            if heading["level"] == section_level + 1:
-                add_range(heading)
-
-    # 兼容无“功能需求”外层标题的旧稿和测试夹具：模块标题本身作为边界。
-    for heading in headings:
-        if heading["level"] < 2 or heading["level"] > 4:
-            continue
-        title = strip_heading_number(heading.get("title", "")).strip()
-        if "模块" not in title:
-            continue
-        if _is_structure_heading(title) or _is_object_unit_slot_heading(title):
-            continue
-        add_range(heading)
-
-    # --module 切片后可能只保留一个 H3 模块标题，不能再要求其上方存在 H2。
-    # 只在标题之前没有 H1/H2 容器时启用，避免把附录中的示例对象当成模块。
-    for heading in headings:
-        if heading["level"] != 3:
-            continue
-        if any(other["level"] <= 2 and other["line"] < heading["line"] for other in headings):
-            continue
-        title = strip_heading_number(heading.get("title", "")).strip()
-        if _is_structure_heading(title) or _is_object_unit_slot_heading(title):
-            continue
-        add_range(heading)
-
-    return ranges
-
-
-def _line_in_ranges(line: int, ranges: list) -> bool:
-    return any(start <= line and (end is None or line < end) for start, end, _level in ranges)
-
-
-def evaluate_prd_object_structure(headings: list) -> dict:
-    """判断 PRD 是否具备可执行确定性核对的对象单元结构。
-
-    结构成立条件：
-    - 功能需求模块存在“模块概览”和“页面功能”；
-    - 至少有一个实际对象单元，且对象单元必须位于模块范围内；
-    - 每个对象单元的直接子标题包含业务过程、对象规则和验收场景。
-    """
-    scope_ranges = _find_module_scope_ranges(headings)
-
-    def in_scope(line: int) -> bool:
-        return _line_in_ranges(line, scope_ranges)
-
-    # 模块概览和页面功能仍按标题名全局定位；对象单元必须位于模块范围内。
-    # 这样兼容只有单模块切片、没有外层 H2 的合法输入，同时不会把附录对象当对象单元。
-    module_overview_found = bool(_find_named_heading_ranges(headings, ("模块概览",)))
-    page_function_found = bool(_find_named_heading_ranges(headings, ("页面功能",)))
-    object_units = []
+def _heading_index(headings: list, line: int) -> int | None:
     for index, heading in enumerate(headings):
-        if heading["level"] < 3 or not in_scope(heading["line"]):
-            continue
-        title = strip_heading_number(heading.get("title", "")).strip()
-        if not title or _is_structure_heading(title) or _is_object_unit_slot_heading(title):
-            continue
-        slots = _direct_slot_names(headings, index)
-        if not slots:
-            continue
-        missing = [slot for slot in REQUIRED_OBJECT_UNIT_SLOTS if slot not in slots]
-        object_units.append({
-            "title": title,
-            "slots": slots,
-            "missing_required": missing,
-        })
+        if heading["line"] == line:
+            return index
+    return None
 
-    found_slots = []
-    for unit in object_units:
-        for slot in unit["slots"]:
-            if slot not in found_slots:
-                found_slots.append(slot)
 
-    reasons = []
-    if not scope_ranges:
-        reasons.append("未找到功能需求模块或模块标题")
-    if not module_overview_found:
-        reasons.append("缺少模块概览")
-    if not page_function_found:
-        reasons.append("缺少页面功能")
-    if not object_units:
-        reasons.append("未找到位于模块范围内的对象单元")
-    incomplete = [unit for unit in object_units if unit["missing_required"]]
-    if incomplete:
-        detail = "；".join(
-            f"{unit['title']}缺少" + "、".join(unit["missing_required"])
-            for unit in incomplete
-        )
-        reasons.append(detail)
+def _is_role_table(headers: list) -> bool:
+    """角色权限表：首列含“角色”且列数 ≥ 2 即可，不再要求逐列等于固定 4 列。"""
+    cleaned = [str(header).strip() for header in headers]
+    return len(cleaned) >= 2 and "角色" in cleaned[0]
 
-    if reasons:
-        missing = []
-        if not scope_ranges:
-            missing.append("功能需求模块")
-        if not module_overview_found:
-            missing.append("模块概览")
-        if not page_function_found:
-            missing.append("页面功能")
-        if not object_units:
-            missing.extend(REQUIRED_OBJECT_UNIT_SLOTS)
-        for unit in incomplete:
-            missing.extend(f"{unit['title']}：{slot}" for slot in unit["missing_required"])
+
+def _role_capability_index(headers: list) -> int | None:
+    """按表头名定位「核心能力」列；找不到就返回 None，由调用方跳过该表。
+
+    表头放宽后不能再按固定索引取第 2 列：`角色|可见数据范围` 这类两列表会把
+    数据范围当成核心能力送进权限能力比对。
+    """
+    for index, header in enumerate(headers):
+        if "核心能力" in str(header).strip():
+            return index
+    return None
+
+
+def _page_leading_keys(headings: list, page_index: int, content_lines: list) -> tuple[dict, int | None]:
+    """取页面节的进入条件键值与定位行。
+
+    优先读 `页面基础规则` 子标题；没有该子标题时（导语式页面），只取页面节 H4 标题
+    到第一个子标题之间的导语段落——进入条件必须在页面开头交代，写在
+    `页面操作` 等子节里的同名加粗键不算页面进入条件。
+    返回 (values, line)。
+    """
+    base_heading = _child_named(headings, page_index, PAGE_BASE_RULES_HEADING)
+    if base_heading is not None:
+        start_line = base_heading["line"]
+        base_end = None
+        for item in headings:
+            if item["line"] > start_line and item["level"] <= base_heading["level"]:
+                base_end = item["line"]
+                break
+        region = content_lines[start_line: (base_end or len(content_lines)) - 1]
+    else:
+        page_heading = headings[page_index]
+        start_line = page_heading["line"]
+        region_end = None
+        for item in headings:
+            if item["line"] > start_line:
+                region_end = item["line"]
+                break
+        region = content_lines[start_line: (region_end or len(content_lines)) - 1]
+
+    values = {}
+    key_pattern = re.compile(r"^\s*(?:[-*]\s*|>\s*)?\*\*(.+?)\*\*\s*[：:]\s*(.*)$")
+    inline_key_pattern = re.compile(r"\*\*(菜单路径|适用角色|可见数据范围)\*\*\s*[：:]\s*([^*]*)")
+    for line in region:
+        match = key_pattern.match(line.strip())
+        if match:
+            values.setdefault(match.group(1).strip(), match.group(2).strip())
+            continue
+        # 导语式页面允许把三键写成段落句：`菜单路径：xxx`，不带加粗标记
+        plain = re.match(r"^\s*(菜单路径|适用角色|可见数据范围)\s*[：:]\s*(.+)$", line.strip())
+        if plain:
+            values.setdefault(plain.group(1), plain.group(2).strip())
+            continue
+        # 句中出现加粗三键（如 `导出按钮的 **适用角色**：区域管理员`）也要能取到
+        for inline in inline_key_pattern.finditer(line):
+            values.setdefault(inline.group(1), inline.group(2).strip())
+    return values, start_line
+
+
+def _check_acceptance_headers(tables: list, page_name: str, block) -> None:
+    """验收场景表必须是四列语义：场景、输入、预期输出、精度或判定。
+
+    只校验列语义存在，不要求逐字相等（`精度与判定`、`判定标准` 等写法都放行）。
+    """
+    required = (("场景",), ("输入",), ("预期输出", "预期结果"), ("精度", "判定"))
+    for table in tables:
+        if not table.get("rows"):
+            continue
+        headers = [str(h).strip() for h in table.get("headers", [])]
+        missing_cols = [
+            names[0] for names in required
+            if not any(any(name in header for name in names) for header in headers)
+        ]
+        if missing_cols:
+            block(
+                f"{page_name}：{ACCEPTANCE_HEADING}列名",
+                table.get("line_offset", 1),
+                f"页面 {page_name} 的验收场景表缺少列：{'、'.join(missing_cols)}"
+                "（需为 场景/输入/预期输出/精度或判定 四列语义）",
+            )
+
+
+def evaluate_prd_page_structure(headings: list, tables: list, content: str) -> dict:
+    """评估页面结构：模块公共规则、角色权限表、页面节进入条件、验收场景。
+
+    结构不成立时返回 blocked，由调用方输出确定性冲突并退出 1；不再以
+    not_evaluated 放行旧结构（D-9 选 B）。字段表头与固定三键子标题不再是硬门禁：
+    字段可以用正文段落承载，进入条件可以写在页面导语里。
+    """
+    issues = []
+
+    def block(anchor: str, line: int | None, detail: str) -> None:
+        issues.append({"anchor": anchor, "line": line, "detail": detail})
+
+    module_ranges = _find_prd_module_ranges(headings)
+    if not module_ranges:
+        block("功能需求模块", None, "未找到功能需求模块标题")
         return {
-            "status": "not_evaluated",
-            "message": "未检查：当前 PRD 不是完整对象单元结构，未执行确定性比对，不得视为通过。",
-            "reason": "；".join(reasons),
-            "found": (
-                (["模块概览"] if module_overview_found else [])
-                + (["页面功能"] if page_function_found else [])
-                + found_slots
-            ),
-            "object_unit_slots": found_slots,
-            "object_units": object_units,
-            "missing": missing,
+            "status": "blocked",
+            "message": "结构未通过：未找到功能需求模块标题。",
+            "issues": issues,
+            "missing": [item["anchor"] for item in issues],
+            "modules": [],
+            "pages": [],
         }
 
-    found = [name for name in REQUIRED_MODULE_HEADINGS] + found_slots
+    content_lines = content.split("\n")
+    module_summaries = []
+    page_summaries = []
+
+    for module in module_ranges:
+        module_index = _heading_index(headings, module["start"])
+        if module_index is None:
+            continue
+        module_heading = headings[module_index]
+        children = _direct_child_headings(headings, module_index)
+        public_heading = next(
+            (child for child in children if _title_matches(child.get("title", ""), MODULE_PUBLIC_RULES_HEADING)),
+            None,
+        )
+        if public_heading is None:
+            block(
+                f"{module['title']}：{MODULE_PUBLIC_RULES_HEADING}",
+                module_heading["line"],
+                f"模块 {module['title']} 缺少 {MODULE_PUBLIC_RULES_HEADING}",
+            )
+        else:
+            public_index = _heading_index(headings, public_heading["line"])
+            role_heading = _child_named(headings, public_index, ROLE_PERMISSION_HEADING) if public_index is not None else None
+            if role_heading is None:
+                block(
+                    f"{module['title']}：{ROLE_PERMISSION_HEADING}",
+                    public_heading["line"],
+                    f"{MODULE_PUBLIC_RULES_HEADING} 缺少 {ROLE_PERMISSION_HEADING}",
+                )
+            else:
+                role_tables = _tables_under(headings, tables, role_heading)
+                valid_role_table = next(
+                    (table for table in role_tables if _is_role_table(table.get("headers", []))),
+                    None,
+                )
+                if valid_role_table is None:
+                    block(
+                        f"{module['title']}：{ROLE_PERMISSION_HEADING}表",
+                        role_heading["line"],
+                        "角色权限表首列必须是角色，且至少含一列能力或数据范围",
+                    )
+
+        module_page_names = []
+        page_headings = [
+            child for child in children
+            if not _title_matches(child.get("title", ""), MODULE_PUBLIC_RULES_HEADING)
+        ]
+        if not page_headings:
+            block(
+                f"{module['title']}：页面节",
+                module_heading["line"],
+                "模块下没有页面节",
+            )
+
+        for page_heading in page_headings:
+            raw_title = str(page_heading.get("title", "")).strip()
+            if not PAGE_HEADING_PATTERN.match(raw_title):
+                block(
+                    "页面节编号",
+                    page_heading["line"],
+                    f"模块下 H4 必须匹配三段式编号（如 3.1.2 页面名），实际为 {raw_title}",
+                )
+                continue
+            page_name = strip_heading_number(raw_title).strip()
+            page_summaries.append({"name": page_name, "line": page_heading["line"]})
+            module_page_names.append(page_name)
+            page_index = _heading_index(headings, page_heading["line"])
+            if page_index is None:
+                continue
+
+            base_values, base_line = _page_leading_keys(headings, page_index, content_lines)
+            for key in PAGE_REQUIRED_KEYS:
+                if key in base_values:
+                    continue
+                block(
+                    f"{page_name}：{key}",
+                    base_line or page_heading["line"],
+                    f"页面 {page_name} 的进入条件缺少 {key}",
+                )
+
+            acceptance_heading = _child_named(headings, page_index, ACCEPTANCE_HEADING)
+            if acceptance_heading is None:
+                block(
+                    f"{page_name}：{ACCEPTANCE_HEADING}",
+                    page_heading["line"],
+                    f"页面 {page_name} 缺少 {ACCEPTANCE_HEADING}",
+                )
+            else:
+                acceptance_tables = _tables_under(headings, tables, acceptance_heading)
+                if not acceptance_tables or not any(table.get("rows") for table in acceptance_tables):
+                    block(
+                        f"{page_name}：{ACCEPTANCE_HEADING}数据行",
+                        acceptance_heading["line"],
+                        f"页面 {page_name} 的验收场景表没有数据行",
+                    )
+                else:
+                    _check_acceptance_headers(acceptance_tables, page_name, block)
+
+        module_summaries.append({
+            "title": module["title"],
+            "line": module_heading["line"],
+            "pages": module_page_names,
+        })
+
+    if issues:
+        return {
+            "status": "blocked",
+            "message": "结构未通过：缺少必留锚点或旧结构，未执行确定性比对。",
+            "issues": issues,
+            "missing": [item["anchor"] for item in issues],
+            "modules": module_summaries,
+            "pages": page_summaries,
+        }
+
     return {
         "status": "evaluated",
-        "message": "已按标题名识别完整对象单元结构，可执行确定性核对。",
-        "found": list(dict.fromkeys(found)),
-        "object_unit_slots": found_slots,
-        "object_units": object_units,
+        "message": "已按模块公共规则与页面节识别完整结构，可执行确定性核对。",
+        "issues": [],
         "missing": [],
+        "modules": module_summaries,
+        "pages": page_summaries,
     }
 
 
@@ -447,7 +557,7 @@ def build_structure_not_evaluated_report(
     source: dict | None = None,
     design_index_result: dict | None = None,
 ) -> dict:
-    """旧结构只报告未检查，不产生冲突、遗漏或通过结论。"""
+    """结构未通过时输出阻塞报告，不产生冲突、遗漏或通过结论。"""
     empty = {"missing": [], "hallucinated": [], "matched_count": 0, "not_evaluated": True}
     source_copy = dict(source or {})
     source_copy.setdefault("prd", "output/prd/prd.md (human-readable)")
@@ -464,7 +574,7 @@ def build_structure_not_evaluated_report(
         "hallucinated": [],
         "attribute_mismatch": [],
         "not_evaluated": True,
-        "note": "PRD 不是对象单元结构，Design 索引实体未执行承接比对。",
+        "note": "PRD 结构未通过，Design 索引实体未执行承接比对。",
     }
     return {
         "evaluation_status": "not_evaluated",
@@ -518,7 +628,7 @@ def build_structure_not_evaluated_report(
             "has_hallucination": False,
             "has_missing": False,
             "has_attribute_mismatch": False,
-            "note": "未检查不等于通过；需按对象单元结构重写后再执行确定性核对。",
+            "note": "未检查不等于通过；需按模块公共规则与页面节重写后再执行确定性核对。",
         },
         "exit_reason": "not_evaluated",
     }
@@ -528,8 +638,8 @@ def build_structure_not_evaluated_report(
 
 def _object_context_for_line(headings: list, line: int, fallback: str = "") -> str:
     """从字段表上方的标题中识别对象名，跳过槽位和容器标题。"""
-    containers = set(OBJECT_UNIT_SLOT_HEADINGS) | set(OPTIONAL_OBJECT_UNIT_HEADINGS) | {
-        "模块概览", "页面功能", "功能概述", "对象关系", "页面清单",
+    containers = set(STRUCTURE_CONTAINER_HEADINGS) | {
+        "功能概述", "对象关系",
         "字段定义", "字段清单", "字段列表", "数据字典", "数据项定义",
         "业务规则", "状态与规则", "状态与业务规则", "状态机", "状态定义", "状态流转",
     }
@@ -585,13 +695,13 @@ def extract_prd_fields(headings: list, tables: list, content: str, known_fields:
                 continue
             name_idx = _idx(headers, ("字段",), ("字段权限",))
             type_idx = _idx(headers, ("类型",))
-            description_idx = _idx(headers, ("说明", "含义", "用途"))
+            description_idx = _idx(headers, ("说明", "含义", "用途", "展示规则", "口径", "校验"))
             # 新结构允许字段按对象或页面分散定义；旧 PRD 的局部字段表可能没有单独的“类型”列，
             # 只要仍有字段名和含义/说明列，就按字段集合读取，类型等价性留给人工判断。
             if name_idx is None or (type_idx is None and description_idx is None):
                 continue
             required_idx = _idx(headers, ("必填",))
-            constraint_idx = _idx(headers, ("取值约束", "约束", "规则", "枚举"))
+            constraint_idx = _idx(headers, ("取值约束", "约束", "规则", "枚举", "计算口径"))
             length_idx = _idx(headers, ("长度",))
             default_idx = _idx(headers, ("默认值", "默认"))
             format_idx = _idx(headers, ("格式",))
@@ -678,160 +788,213 @@ def extract_prd_fields(headings: list, tables: list, content: str, known_fields:
     # 新结构允许字段表分散在多个业务模块、对象和阶段；只要表头明确为字段/类型，就合并读取。
     # 页面映射、权限和验收等天然表格不会同时具备这两个表头，因此不会被误当字段。
     _extract_from_tables(tables)
+    if known_fields:
+        fields.extend(_body_whitelist_fields(content, fields, known_fields))
     return fields
 
 
-def extract_prd_pages(content: str, headings: list) -> list:
-    """从 PRD 提取页面名
+# 定义性谓语：字段名之后出现这些词，说明作者在讲"这个字段怎么来的、怎么算的、
+# 怎么显示"，也就是口径本身。
+_PROSE_DEFINITION_VERBS = (
+    "取", "按", "由", "以", "为", "是", "指", "显示", "展示", "保留", "统计", "计算",
+    "默认", "固定", "不得", "只允许", "须", "应", "等于", "四舍五入", "生成",
+    "写入", "读取", "置为", "沿用", "继承", "合计", "汇总", "扣减", "记录",
+    "包含", "包括", "表示", "维护", "填写", "录入",
+)
+# 占位说法：字段名后紧跟这些词时，作者只是把口径甩给别人，不算交代。
+_PROSE_PLACEHOLDERS = (
+    "按需", "按实际", "按业务", "视情况", "暂无", "待定", "待补充", "待确认口径",
+    "见原型", "详见原型", "详见", "见上文", "同上", "见附件",
+)
+# 字段名与谓语之间允许出现的并列连接词。
+_PROSE_LINKERS = ("以及", "等", "和", "与", "及", "的", "均", "都")
+# 短语边界前面的连接成分：说明这个字段名是分句主语，不是长词的一部分。
+# 并列连接词（与/和/及）也算边界——「租期起始日与预计合同终止日取…」里两个
+# 字段名都是主语；「空状态」「完成状态推进」前面是实词，不在这个集合里。
+_PROSE_CLAUSE_PREFIXES = (
+    "其中", "本页", "该页", "上述", "以上", "全部", "所有", "各", "每", "该", "此", "本",
+    "以及", "与", "和", "及", "均", "都",
+)
+_PROSE_WINDOW = 24
+_PROSE_SENTENCE_END = "。！？；"
 
-    ShitPM 多模板兼容策略，识别以下格式：
-    1. 新编号体系粗体块：`**N.N.N 页面名**` 或 `**N.N.N.N 页面名**`
-    2. 旧模板格式：`### page-N 页面名`（如 `### page-1 我的周报列表`）
-    3. 中编号格式：`### N.N 页面名`（如 `### 3.1 我的周报列表`）
-    4. 在"页面说明"章节内的 `### 页面名` 标题（无编号）
 
-    跳过大模块（##）和容器章节标题。
-    ShitPM 修复：候选章节不再包含"详细需求说明"，避免把详细需求下的子模块标题误识别为页面。
+def _prose_clause_start(body_text: str, pos: int) -> bool:
+    """字段名是否处在分句开头（不是「空状态」「完成状态推进」这类长词的一截）。"""
+    if pos == 0:
+        return True
+    prev = body_text[pos - 1]
+    if prev in "。！？；，、：:（(）)\n":
+        return True
+    for prefix in _PROSE_CLAUSE_PREFIXES:
+        if body_text[:pos].endswith(prefix):
+            return True
+    return False
+
+
+def _prose_predicate(window: str) -> bool:
+    """窗口里是否存在"连接词之后紧跟定义性谓语"的结构。"""
+    window = window.lstrip("：:，,、；;（( ）)")
+    guard = 0
+    while window and guard < 6:
+        guard += 1
+        stripped = False
+        for linker in _PROSE_LINKERS:
+            if window.startswith(linker):
+                window = window[len(linker):].lstrip("：:，,、；;（( ）)")
+                stripped = True
+                break
+        if not stripped:
+            break
+    if not window:
+        return False
+    if any(window.startswith(marker) for marker in _PROSE_PLACEHOLDERS):
+        return False
+    if any(window.startswith(verb) for verb in _PROSE_DEFINITION_VERBS):
+        return True
+    # 「A 和 B 均由…」「A、B 按…」这类并列主语：谓语挂在最后一个并列项后面。
+    for index in range(min(len(window), 12)):
+        rest = window[index:]
+        for linker in _PROSE_LINKERS:
+            if not rest.startswith(linker):
+                continue
+            tail = rest[len(linker):].lstrip("：:，,、；;（( ）")
+            if not tail:
+                break
+            if any(tail.startswith(marker) for marker in _PROSE_PLACEHOLDERS):
+                break
+            if any(tail.startswith(verb) for verb in _PROSE_DEFINITION_VERBS):
+                return True
+            break
+    return False
+
+
+def _prose_mentions(body_text: str, norm_name: str) -> bool:
+    """正文里是否真的在交代这个字段的口径。
+
+    中文没有词边界，单纯子串命中会把「状态」判进「空状态」「完成状态推进」。
+    这里要求三件事同时成立才承认：
+    1. 字段名处在分句开头（或紧跟「其中」「本页」这类主语引导词）；
+    2. 字段名之后到句末的短窗口里，剥掉并列连接词后紧接定义性谓语
+       （取/按/显示/不得……）；
+    3. 窗口不是「按需」「详见原型」这类占位说法。
+
+    标点本身不算证据——「区域，路段，开户银行等按需填写」只是罗列，窗口里
+    没有谓语，判为未交代；因此匹配在保留标点的正文上进行，不做标点抹平。
     """
-    blacklist = {
-        "业务流程", "核心业务流程", "状态变化", "状态流转",
-        "权限汇总", "权限定义", "数据字典", "字段定义",
-        "状态机", "状态定义", "验收标准", "风险与待确认",
-        "页面说明", "页面清单", "页面列表", "页面规划", "页面目录",
-        "详细需求说明", "详细需求", "需求说明",
-    }
-    page_section_containers = {"页面说明", "页面说明（按需）", "页面说明(按需)"}
+    start = 0
+    while True:
+        pos = body_text.find(norm_name, start)
+        if pos < 0:
+            return False
+        end = pos + len(norm_name)
+        start = pos + 1
+        if not _prose_clause_start(body_text, pos):
+            continue
+        window = body_text[end: end + _PROSE_WINDOW]
+        cut = min(
+            (index for index in (window.find(mark) for mark in _PROSE_SENTENCE_END) if index >= 0),
+            default=-1,
+        )
+        if cut == 0:
+            continue
+        if cut > 0:
+            window = window[:cut]
+        if _prose_predicate(window):
+            return True
 
+
+def _body_whitelist_fields(content: str, table_fields: list, known_fields: set) -> list:
+    """正文白名单匹配：以 Design 索引字段名为词表，在正文段落中找字段名出现。
+    只统计正文段落——表头、表格行、标题与 fenced 代码块都不算：验收场景表里顺带
+    提到的字段名不构成"已交代口径"，标题里的“状态”也不是字段。名称必须先在
+    Design 词表里存在，因此这条路径不可能产出幻觉字段。
+
+    不参与 `field_hallucinated`：编造字段只由精简表（`_extract_from_tables`）驱动，
+    避免自由抽取的误报被当成确定性冲突。
+    """
+    matched_names = {
+        _normalize_indexed_value(field["name"])
+        for field in table_fields
+        if field.get("name")
+    }
+    prose_lines = []
+    for line in _strip_code_blocks(content).split("\n"):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#") or stripped.startswith("|") or stripped.startswith("```"):
+            continue
+        # 进入条件键行（`- **空状态**：暂无订单`）是结构元数据，不是字段口径叙述；
+        # 把它们混进正文池会让「状态」这类短字段名在「空状态」里被误判为已交代。
+        if re.match(r"^\s*(?:[-*]\s*|>\s*)?\*\*[^*]+\*\*\s*[：:]", stripped):
+            continue
+        prose_lines.append(stripped)
+    # 保留标点：标点本身不构成"已交代口径"的证据，抹平标点会让罗列句蒙混过关。
+    body_text = re.sub(r"\s+", "", "\n".join(prose_lines))
+    if not body_text:
+        return []
+    hits = []
+    for raw_name in sorted(known_fields):
+        norm_name = _normalize_indexed_value(raw_name)
+        if not norm_name or len(norm_name) < 2:
+            continue
+        if norm_name in matched_names:
+            continue
+        if not _prose_mentions(body_text, norm_name):
+            continue
+        matched_names.add(norm_name)
+        hits.append({
+            "name": raw_name,
+            "object": "",
+            "line": None,
+            "type": "",
+            "required": None,
+            "has_required_column": False,
+            "constraints": "",
+            "length": "",
+            "default": "",
+            "format": "",
+            "source": "body_whitelist",
+            "description": "",
+            "combined_text": "",
+            "enum_values": [],
+            "body_whitelist": True,
+        })
+    return hits
+
+
+def _page_section_headings(headings: list) -> list:
+    """返回模块下的页面节标题（模块公共规则除外）。"""
+    pages = []
+    for module in _find_prd_module_ranges(headings):
+        module_index = _heading_index(headings, module["start"])
+        if module_index is None:
+            continue
+        for child in _direct_child_headings(headings, module_index):
+            if _title_matches(child.get("title", ""), MODULE_PUBLIC_RULES_HEADING):
+                continue
+            if not PAGE_HEADING_PATTERN.match(str(child.get("title", "")).strip()):
+                continue
+            pages.append(child)
+    return pages
+
+
+def extract_prd_pages(content: str, headings: list) -> list:
+    """从模块下的 H4 页面节提取页面名。
+
+    页面身份唯一来源是模块公共规则之外的三段式编号 H4；不再读取
+    旧页面映射表、权限表列头或粗体动作块。
+    """
     pages = []
     seen = set()
-
-    def _add_page(name, ignore_blacklist=False):
-        name = clean_page_title(name).strip()
-        if not name:
-            return
-        if not ignore_blacklist and (name in blacklist or name in page_section_containers):
-            return
-        if name not in seen:
-            seen.add(name)
-            pages.append(name)
-
-    # 新结构：“页面功能”下一级标题是页面身份的正文落点。
-    for start, end, page_function_level in _find_named_heading_ranges(headings, ("页面功能",)):
-        for heading in headings:
-            if heading["line"] <= start:
-                continue
-            if end is not None and heading["line"] >= end:
-                continue
-            if heading["level"] == page_function_level + 1:
-                _add_page(heading["title"])
-
-    # 新结构：总体说明中的页面清单也是页面身份的确定性落点。
-    # 只读取“页面清单”章节，避免把角色权限矩阵中的“页面”列误识别为页面。
-    mapping_ranges = _find_multiple_section_ranges(headings, ["页面清单", "页面与终端映射"])
-    mapping_tables = _tables_in_ranges(parse_tables_with_context(content, headings), mapping_ranges)
-    if mapping_tables:
-        for table in mapping_tables:
-            headers = table.get("headers", [])
-            if not headers or not any("页面" in h or "入口" in h for h in headers):
-                continue
-            page_idx = next((i for i, h in enumerate(headers) if "页面" in h or "入口" in h), None)
-            if page_idx is None:
-                continue
-            for row in table.get("rows", []):
-                if page_idx >= len(row):
-                    continue
-                value = row[page_idx].strip()
-                if value and value not in {"页面/入口", "页面", "入口", "---"}:
-                    # 页面清单是页面身份的确定性落点：即使与章节同名（如"数据字典"），
-                    # 也按真实页面处理，不再被章节黑名单误过滤。
-                    _add_page(value, ignore_blacklist=True)
-        # 新结构的映射表是页面身份的唯一权威来源，不再继续扫描正文中的粗体动作标题。
-        return pages
-    else:
-        # 旧模板兼容：无新结构映射章节时，保留原有全文扫描逻辑。
-        for table in parse_tables_with_context(content, headings):
-            headers = table.get("headers", [])
-            if not headers or not any("页面" in h or "入口" in h for h in headers):
-                continue
-            page_idx = next((i for i, h in enumerate(headers) if "页面" in h or "入口" in h), None)
-            if page_idx is None:
-                continue
-            for row in table.get("rows", []):
-                if page_idx >= len(row):
-                    continue
-                value = row[page_idx].strip()
-                if value and value not in {"页面/入口", "页面", "入口", "---"}:
-                    _add_page(value)
-
-    # 候选章节：仅页面说明类章节（不再含“详细需求说明”，避免子模块标题误判为页面）
-    candidate_ranges = _find_multiple_section_ranges(
-        headings, ["页面说明", "页面清单", "页面列表", "页面规划", "页面目录"]
-    )
-
-    # 格式 1: 粗体块页面名 **N.N.N 页面名**
-    page_bold_pattern = re.compile(r'^\*\*(\d+(?:\.\d+)+)\s+(.+?)\*\*\s*$')
-    # 格式 2: ### page-N 页面名
-    page_legacy_pattern = re.compile(r'^#+\s+page[-_]?(\d+)\s+(.+?)\s*$', re.IGNORECASE)
-    # 格式 3: ### N.N 页面名
-    page_numbered_pattern = re.compile(r'^#+\s+(\d+\.\d+(?:\.\d+)*)\s+(.+?)\s*$')
-
-    lines = content.split('\n')
-    in_candidate = False
-    current_range_idx = 0
-    candidate_ranges_sorted = sorted(candidate_ranges, key=lambda r: r[0])
-
-    for i, line in enumerate(lines):
-        line_no = i + 1
-
-        # 检查是否进入或离开候选章节
-        while current_range_idx < len(candidate_ranges_sorted):
-            start, end, _ = candidate_ranges_sorted[current_range_idx]
-            if line_no < start:
-                break
-            elif line_no >= start and (end is None or line_no < end):
-                in_candidate = True
-                break
-            elif end is not None and line_no >= end:
-                current_range_idx += 1
-                in_candidate = False
-                continue
-            else:
-                break
-
-        stripped = line.strip()
-
-        # 格式 1: 粗体块页面名（新编号体系）
-        m = page_bold_pattern.match(stripped)
-        if m:
-            _add_page(m.group(2))
+    for heading in _page_section_headings(headings):
+        name = strip_heading_number(str(heading.get("title", ""))).strip()
+        name = clean_page_title(name)
+        if not name or name in seen:
             continue
-
-        # 新结构：带终端标识的粗体页面名，例如 **现场处置（移动端）**。
-        m = re.match(r'^\*\*(.+?(?:管理端|移动端|PC端|Web端|APP|App|页面|列表|详情|看板).+?)\*\*\s*$', stripped)
-        if m and "动作" not in m.group(1):
-            _add_page(m.group(1))
-            continue
-
-        # 格式 2: ### page-N 页面名（旧模板）
-        m = page_legacy_pattern.match(stripped)
-        if m:
-            _add_page(m.group(2))
-            continue
-
-        # 格式 3: ### N.N 页面名（中编号）
-        # 仅在候选章节内识别，避免误匹配其他编号标题
-        if in_candidate:
-            m = page_numbered_pattern.match(stripped)
-            if m:
-                _add_page(m.group(2))
-                continue
-
-            # 格式 4: ### 页面名（在"页面说明"章节内的无编号标题，level >= 3）
-            heading_match = re.match(r'^(#{3,})\s+(.+?)\s*$', stripped)
-            if heading_match:
-                title = heading_match.group(2)
-                _add_page(title)
-
+        seen.add(name)
+        pages.append(name)
     return pages
 
 
@@ -872,8 +1035,8 @@ def extract_prd_states(content: str, headings: list, tables: list) -> list:
     仅覆盖可确定性判定的写法；PRD 用自然语言枚举状态时由 extract_prd_prose_states
     提供低置信补充，不在此处混入，避免散文状态被当成确定性冲突。
     """
-    # 新结构按“状态迁移”标题定位；仅保留旧标题作迁移期提取兼容。
-    candidate_ranges = _find_named_heading_ranges(headings, ("状态迁移",))
+    # 新结构按“核心状态流转”定位；旧标题只在旧 Design 状态机复用同一函数时兼容。
+    candidate_ranges = _find_named_heading_ranges(headings, ("核心状态流转", "状态迁移"))
     if not candidate_ranges:
         candidate_ranges = _find_named_heading_ranges(
             headings, ("状态与规则", "状态与业务规则", "状态机", "状态定义", "状态流转")
@@ -1010,312 +1173,100 @@ def extract_prd_state_enum_values(tables: list) -> list:
     return values
 
 
-def extract_prd_permission_pages(headings: list, tables: list, content: str) -> list:
-    """从 PRD 提取权限页面名（按角色与能力矩阵或权限标题定位）"""
-    candidate_ranges = _find_prd_permission_ranges(headings)
+def _page_base_rule_values(headings: list, content: str) -> list:
+    """返回每个页面节的 (页面名, {键: 值})。
 
+    键取自 `页面基础规则` 子标题下的加粗单键；页面节没有该子标题时（导语式页面）
+    退回页面自身导语段落，避免权限提取整体空集。
+    """
+    lines = content.split("\n")
+    result = []
+    for page_heading in _page_section_headings(headings):
+        page_name = strip_heading_number(str(page_heading.get("title", ""))).strip()
+        page_name = clean_page_title(page_name)
+        page_index = _heading_index(headings, page_heading["line"])
+        if page_index is None:
+            continue
+        values, _line = _page_leading_keys(headings, page_index, lines)
+        if not values:
+            continue
+        result.append((page_name, values))
+    return result
+
+
+def extract_prd_permission_pages(headings: list, tables: list, content: str) -> list:
+    """从各页面节 `适用角色` 收集页面集合。"""
     pages = []
     seen = set()
-
-    def _add_page(name):
-        name = name.strip()
-        # 去掉编号前缀
-        name = re.sub(r'^\d+\.\d+(?:\.\d+)*\s*', '', name)
-        # 去掉尾部的"模块"二字
-        if name.endswith("模块"):
-            name = name[:-2].strip()
-        # 去掉尾部的"页"字
-        if name.endswith("页"):
-            name = name[:-1].strip()
-        if not name:
-            return
-        if name not in seen:
-            seen.add(name)
-            pages.append(name)
-
-    # 策略 1: 在候选章节范围内提取 ### / #### 模块或页面标题
-    # 排除候选范围起始行（即权限章节自身标题，如「#### 4.1.3 角色与权限」）——
-    # 它是容器标题，不是权限页面名，混入会产生"始终 1 条"的伪 hallucinated。
-    for h in headings:
-        for start, end, _ in candidate_ranges:
-            if h["line"] <= start:
-                continue
-            if end is not None and h["line"] >= end:
-                continue
-            if h["level"] in (3, 4):
-                _add_page(h["title"])
-                break
-
-    # 策略 2: 在权限表格内提取页面名
-    # 「行=角色」矩阵的列是**业务能力**，与 Design 侧 page（页面名）不是同一 ID 空间，
-    # 不得进入 page 集合（能力名由 extract_prd_permission_capabilities 单独收集）。
-    if candidate_ranges:
-        for table in _tables_in_ranges(tables, candidate_ranges):
-            headers = table.get("headers", [])
-            if not headers or len(headers) < 2:
-                continue
-            header_first = headers[0].strip()
-            if any(k in header_first for k in ("角色", "岗位", "用户类型", "用户角色", "操作角色")):
-                continue
-            if any(k in header_first for k in ("模块", "操作对象", "页面", "对象")):
-                # 行是页面名：从第一列提取
-                for row in table.get("rows", []):
-                    if not row or not row[0] or row[0] in ("---",):
-                        continue
-                    _add_page(row[0])
-
+    for page_name, values in _page_base_rule_values(headings, content):
+        if not values.get("适用角色"):
+            continue
+        if page_name and page_name not in seen:
+            seen.add(page_name)
+            pages.append(page_name)
     return pages
 
 
 def extract_prd_permission_capabilities(headings: list, tables: list) -> list:
-    """从 PRD 权限章节提取「业务能力」列名（仅作事实输出，不参与确定性比对）。
-
-    「行=角色」矩阵的列是业务能力，语义上对应「角色能做什么」，与 Design 侧
-    页面名（page）不同构，因此只能作为事实并列输出，供 AI 逐模块核对。
-    """
+    """从 `角色权限` 表的「核心能力」列逐行取值；按表头名定位，找不到该列就跳过。"""
     caps = []
     seen = set()
-    candidate_ranges = _find_prd_permission_ranges(headings)
-    if not candidate_ranges:
-        return caps
-    for table in _tables_in_ranges(tables, candidate_ranges):
-        headers = table.get("headers", [])
-        if not headers or len(headers) < 2:
-            continue
-        header_first = headers[0].strip()
-        if not any(k in header_first for k in ("角色", "岗位", "用户类型", "用户角色", "操作角色")):
-            continue
-        for h in headers[1:]:
-            if not h or h == "---":
+    for start, end, _level in _find_prd_permission_ranges(headings):
+        for table in _tables_in_ranges(tables, [(start, end, _level)]):
+            headers = [header.strip() for header in table.get("headers", [])]
+            if not _is_role_table(headers):
                 continue
-            name = re.sub(r'^\d+\.\d+(?:\.\d+)*\s*', '', h.strip()).strip('`').strip()
-            if name and name not in seen:
-                seen.add(name)
-                caps.append(name)
+            capability_idx = _role_capability_index(headers)
+            if capability_idx is None:
+                continue
+            for row in table.get("rows", []):
+                if capability_idx >= len(row):
+                    continue
+                value = row[capability_idx].strip()
+                if value and value not in seen:
+                    seen.add(value)
+                    caps.append(value)
     return caps
 
 
-# ── 权限角色对提取（ShitPM 增强：覆盖角色级一致性） ────────────
-
-# 权限章节关键词（与 stage-prep.py _PERM_SECTION_KEYWORDS 保持一致并扩展）
-_PERM_SECTION_KEYWORDS_EXTENDED = (
-    "权限汇总", "权限定义", "权限规则", "角色权限", "权限矩阵", "权限",
-)
-
-# 列表项 - role：action 模式（与 stage-prep.py _KEY_VALUE_LIST_PATTERN 等价）
-_KV_LIST_PATTERN = re.compile(r'^[-*]\s*`?([^`：:\s]+)`?\s*[：:]\s*(.+)$')
-
-_NO_PERM_TERMS = {
-    "否", "不可", "无", "无权限", "禁止", "×", "x", "X", "-", "--", "---", "—", "不支持"
-}
-
-
 def _find_prd_permission_ranges(headings: list) -> list:
-    """按标题名定位 PRD 角色与能力矩阵或其他权限落点。"""
-    capability_ranges = _find_named_heading_ranges(headings, ("角色与能力矩阵",))
-    if capability_ranges:
-        return capability_ranges
-    return _find_named_heading_ranges(
-        headings, ("权限汇总", "权限定义", "权限规则", "角色权限", "权限矩阵", "权限")
-    )
-
-
-def _cell_has_permission(cell: str) -> bool:
-    c = cell.strip()
-    if not c or c in _NO_PERM_TERMS:
-        return False
-    if re.match(r'^(?:否|不可|禁止|无权限|不支持)\b', c):
-        return False
-    return True
-
-
-def _extract_perm_pairs_from_table(table: dict, pairs: list, seen: set) -> None:
-    """从单个权限表格提取 (page, role) 二元组，追加到 pairs 列表。
-
-    支持两种表头方向（规范见 references/prd-writing-rules.md「模块级权限矩阵与正文权限落点」）：
-    1. 行=角色，列=业务能力（首列表头含 角色/岗位/用户类型/操作角色）：
-       每行第一列是角色名，表头其他列是业务能力/页面名。
-    2. 行=对象/页面，列=角色（首列表头含 模块/操作对象/页面/对象）：
-       每行第一列是页面名，表头其他列是角色名。
-    单元格语义：否/不可/— 判定为无权限。
-    """
-    headers = table.get("headers", [])
-    if not headers or len(headers) < 2:
-        return
-
-    header_first = headers[0].strip()
-    is_row_role = any(k in header_first for k in ("角色", "岗位", "用户类型", "用户角色", "操作角色"))
-    is_row_object = any(k in header_first for k in ("模块", "操作对象", "页面", "对象"))
-
-    if not is_row_role and not is_row_object:
-        return
-
-    if is_row_role:
-        page_cols = [(i, h) for i, h in enumerate(headers) if i > 0 and h and h != "---"]
-        for row in table.get("rows", []):
-            if not row or not row[0] or row[0] in ("---",):
-                continue
-            role_clean = re.sub(r'^\d+\.\d+(?:\.\d+)*\s*', '', row[0].strip()).strip('`').strip()
-            if not role_clean:
-                continue
-            for col_idx, page_header in page_cols:
-                if col_idx < len(row):
-                    cell = row[col_idx] if row[col_idx] else ""
-                    if _cell_has_permission(cell):
-                        page_name = re.sub(r'^\d+\.\d+(?:\.\d+)*\s*', '', page_header.strip()).strip('`').strip()
-                        if not page_name:
-                            continue
-                        key = (page_name, role_clean)
-                        if key not in seen:
-                            seen.add(key)
-                            pairs.append({"page": page_name, "role": role_clean,
-                                          "action": cell.strip(), "source": "capability"})
-    else:
-        role_cols = [(i, h) for i, h in enumerate(headers) if i > 0 and h and h != "---"]
-        for row in table.get("rows", []):
-            if not row or not row[0] or row[0] in ("---",):
-                continue
-            page_name = re.sub(r'^\d+\.\d+(?:\.\d+)*\s*', '', row[0].strip()).strip('`').strip()
-            if not page_name:
-                continue
-            for col_idx, role_name in role_cols:
-                if col_idx < len(row):
-                    cell = row[col_idx] if row[col_idx] else ""
-                    if _cell_has_permission(cell):
-                        role_clean = re.sub(r'^\d+\.\d+(?:\.\d+)*\s*', '', role_name.strip()).strip('`').strip()
-                        if not role_clean:
-                            continue
-                        key = (page_name, role_clean)
-                        if key not in seen:
-                            seen.add(key)
-                            pairs.append({"page": page_name, "role": role_clean,
-                                          "action": cell.strip(), "source": "page"})
-
-
-def _extract_perm_pairs_from_list(content: str, pairs: list, seen: set, candidate_ranges: list = None) -> None:
-    """从权限章节内的 ### 页面名 + - role：action 列表提取 (page, role) 二元组"""
-    if candidate_ranges:
-        lines = _lines_in_ranges(content, candidate_ranges).split('\n')
-        in_perm_section = True
-    else:
-        lines = content.split('\n')
-        in_perm_section = False
-    current_page = ""
-
-    for line in lines:
-        stripped = line.strip()
-        if not candidate_ranges:
-            if re.match(r'^#{1,4}\s+', stripped):
-                if any(kw in stripped for kw in _PERM_SECTION_KEYWORDS_EXTENDED):
-                    in_perm_section = True
-                else:
-                    in_perm_section = False
-                current_page = ""
-                continue
-            if not in_perm_section:
-                continue
-        # h3/h4 子标题 = 页面分组名
-        if re.match(r'^#{3,}\s+', stripped):
-            current_page = re.sub(r'^#{3,}\s+', '', stripped).strip()
-            current_page = re.sub(r'^\d+\.\d+(?:\.\d+)*\s*', '', current_page)
-            continue
-        # - role：action 列表项
-        match = _KV_LIST_PATTERN.match(stripped)
-        if match and current_page:
-            role = match.group(1).strip().strip('`')
-            if not role:
-                continue
-            action = match.group(2).strip()
-            if _cell_has_permission(action):
-                key = (current_page, role)
-                if key not in seen:
-                    seen.add(key)
-                    pairs.append({"page": current_page, "role": role,
-                                  "action": action, "source": "page"})
+    """只按 `角色权限` 标题定位权限属性表。"""
+    return _find_named_heading_ranges(headings, (ROLE_PERMISSION_HEADING,))
 
 
 def extract_prd_permission_role_pairs(headings: list, tables: list, content: str) -> list:
-    """从 PRD 提取权限 (page, role) 二元组
-
-    支持两种格式：
-    - 表格格式：表头是角色名列表，第一列是模块/操作对象名（ShitPM PRD 模板）
-    - 列表格式：### 页面名 + - role：action（与 design 权限格式一致）
-
-    返回 [{"page": str, "role": str, "action": str}, ...]
-    """
+    """从页面节 `适用角色` 提取 (page, role) 二元组。"""
     pairs = []
     seen = set()
-
-    candidate_ranges = _find_prd_permission_ranges(headings)
-
-    # 策略 1：从权限章节内的表格提取
-    for table in _tables_in_ranges(tables, candidate_ranges):
-        _extract_perm_pairs_from_table(table, pairs, seen)
-
-    # 策略 2：从权限章节内的列表提取
-    _extract_perm_pairs_from_list(content, pairs, seen, candidate_ranges)
-
+    for page_name, values in _page_base_rule_values(headings, content):
+        raw_roles = values.get("适用角色", "")
+        for role in _split_design_roles(raw_roles):
+            key = (page_name, role)
+            if page_name and role and key not in seen:
+                seen.add(key)
+                pairs.append({
+                    "page": page_name,
+                    "role": role,
+                    "action": values.get("可见数据范围", ""),
+                    "source": "page",
+                })
     return pairs
 
 
 def extract_prd_roles(headings: list, tables: list, content: str) -> list:
-    """从 PRD 权限章节提取所有角色名集合
-
-    来源：
-    - 权限表格的表头列名（除第一列）
-    - 权限列表的 role 部分
-
-    返回排序后的角色名列表
-    """
+    """从 `角色权限` 表首列提取角色名；首列含“角色”且列数 ≥ 2 即视为角色表。"""
     roles = set()
-
-    candidate_ranges = _find_prd_permission_ranges(headings)
-
-    # 从表格提取角色名
-    for table in _tables_in_ranges(tables, candidate_ranges):
-        headers = table.get("headers", [])
-        if not headers or len(headers) < 2:
-            continue
-        header_first = headers[0].strip()
-        if any(k in header_first for k in ("角色", "岗位", "用户类型", "用户角色", "操作角色")):
+    for start, end, level in _find_prd_permission_ranges(headings):
+        for table in _tables_in_ranges(tables, [(start, end, level)]):
+            headers = [header.strip() for header in table.get("headers", [])]
+            if not _is_role_table(headers):
+                continue
             for row in table.get("rows", []):
-                if not row or not row[0] or row[0] in ("---",):
+                if not row:
                     continue
-                role = re.sub(r'^\d+\.\d+(?:\.\d+)*\s*', '', row[0].strip()).strip('`').strip()
+                role = re.sub(r"^\d+\.\d+(?:\.\d+)*\s*", "", row[0].strip()).strip("`").strip()
                 if role:
                     roles.add(role)
-        elif any(k in header_first for k in ("模块", "操作对象", "页面", "对象")):
-            for h in headers[1:]:
-                if h and h != "---":
-                    role = re.sub(r'^\d+\.\d+(?:\.\d+)*\s*', '', h.strip()).strip('`').strip()
-                    if role:
-                        roles.add(role)
-
-    # 从列表项提取角色名
-    if candidate_ranges:
-        lines = _lines_in_ranges(content, candidate_ranges).split('\n')
-        in_perm_section = True
-    else:
-        lines = content.split('\n')
-        in_perm_section = False
-
-    for line in lines:
-        stripped = line.strip()
-        if not candidate_ranges:
-            if re.match(r'^#{1,4}\s+', stripped):
-                if any(kw in stripped for kw in _PERM_SECTION_KEYWORDS_EXTENDED):
-                    in_perm_section = True
-                else:
-                    in_perm_section = False
-                continue
-            if not in_perm_section:
-                continue
-        match = _KV_LIST_PATTERN.match(stripped)
-        if match:
-            role = match.group(1).strip().strip('`')
-            if role:
-                roles.add(role)
-
     return sorted(roles)
 
 
@@ -1339,10 +1290,6 @@ def compare_permission_role_pairs(
     for p in prd_perm_pairs:
         if not isinstance(p, dict) or not p.get("page") or not p.get("role"):
             continue
-        # 「行=角色」矩阵的列是业务能力，其 page 字段承载的是能力名，与 Design 页面名不同构，
-        # 不参与页面级确定性比对（只作为事实输出，交 AI 核对）。
-        if p.get("source", "page") != "page":
-            continue
         prd_pairs.add((p["page"], p["role"]))
 
     design_pages = {p[0] for p in design_pairs}
@@ -1356,6 +1303,22 @@ def compare_permission_role_pairs(
             matched_design.add((prd_page, prd_role))
             matched_prd.add((prd_page, prd_role))
             continue
+        # 通配角色：Design 写「全部适用角色」等集合时，同页任意 PRD 角色视为已覆盖；
+        # PRD 写通配角色时，同页任一 Design 角色视为已覆盖。
+        if prd_role in WILDCARD_ROLES:
+            same_page = [pair for pair in design_pairs if pair[0] == prd_page]
+            if same_page:
+                matched_design.update(same_page)
+                matched_prd.add((prd_page, prd_role))
+                continue
+        wildcard_design = [
+            pair for pair in design_pairs
+            if pair[0] == prd_page and pair[1] in WILDCARD_ROLES
+        ]
+        if wildcard_design:
+            matched_design.update(wildcard_design)
+            matched_prd.add((prd_page, prd_role))
+            continue
         # 模糊匹配 page（role 必须精确一致）
         for dp in design_pages:
             if dp == prd_page:
@@ -1365,6 +1328,24 @@ def compare_permission_role_pairs(
                     matched_design.add((dp, prd_role))
                     matched_prd.add((prd_page, prd_role))
                     break
+                if any((dp, wildcard) in design_pairs for wildcard in WILDCARD_ROLES):
+                    matched_design.update(
+                        pair for pair in design_pairs if pair[0] == dp and pair[1] in WILDCARD_ROLES
+                    )
+                    matched_prd.add((prd_page, prd_role))
+                    break
+
+    # 通配角色在同一页面已有任何具体角色匹配时视为已覆盖：Design 的操作角色常写
+    # `全部适用角色`，而页面级角色是具体角色，不能因为先命中具体角色就留下假遗漏。
+    matched_pages = {pair[0] for pair in matched_design}
+    matched_design.update(
+        pair for pair in design_pairs
+        if pair[1] in WILDCARD_ROLES and pair[0] in matched_pages
+    )
+    matched_prd.update(
+        pair for pair in prd_pairs
+        if pair[1] in WILDCARD_ROLES and pair[0] in {p[0] for p in matched_prd}
+    )
 
     missing = sorted(design_pairs - matched_design)
     hallucinated = sorted(prd_pairs - matched_prd)
@@ -1410,6 +1391,26 @@ def _find_prd_module_ranges(headings: list) -> list:
                 "level": heading["level"],
             })
             seen_starts.add(heading["line"])
+
+    # --module 切片后只保留一个 H3 模块标题，上方不再有 H1/H2 容器。
+    if not module_ranges and not any(heading["level"] <= 2 for heading in headings):
+        for heading in headings:
+            if heading["level"] != 3:
+                continue
+            title = strip_heading_number(heading.get("title", "")).strip()
+            if not title or _is_structure_heading(title):
+                continue
+            module_end = None
+            for next_heading in headings:
+                if next_heading["line"] > heading["line"] and next_heading["level"] <= heading["level"]:
+                    module_end = next_heading["line"]
+                    break
+            module_ranges.append({
+                "title": title,
+                "start": heading["line"],
+                "end": module_end,
+                "level": heading["level"],
+            })
     return module_ranges
 
 
@@ -2137,6 +2138,7 @@ _ROLE_SPLIT_PATTERN = re.compile(r'[、,，；;]')
 _ROLE_SUSPICIOUS_PATTERN = re.compile(
     r'全部|所有|当前|发起人|申请人|经办人|具备|原[^人]|本页|上述|相应|相关|按动态|动态权限'
 )
+WILDCARD_ROLES = {"全部适用角色", "所有管理员", "全部角色", "所有角色"}
 
 
 def _split_design_roles(raw) -> list:
@@ -2150,7 +2152,7 @@ def _split_design_roles(raw) -> list:
     text = _ROLE_PAREN_PATTERN.sub('', raw)
     roles = []
     for item in _ROLE_SPLIT_PATTERN.split(text):
-        name = item.strip()
+        name = item.strip().strip("。").strip()
         if name and name not in roles:
             roles.append(name)
     return roles
@@ -2287,6 +2289,7 @@ def _compare_indexed_structure(index: dict, content: str, index_module) -> dict:
             "expected_count": 0,
             "matched_count": 0,
             "missing": [],
+            "absent": [],
             "hallucinated": [],
             "attribute_mismatch": [],
         }
@@ -2301,12 +2304,14 @@ def _compare_indexed_structure(index: dict, content: str, index_module) -> dict:
             "expected_count": 0,
             "matched_count": 0,
             "missing": [],
+            "absent": [],
             "hallucinated": [],
             "attribute_mismatch": [],
             "diagnostics": index.get("diagnostics", []),
         }
     # 页面/字段只按“名称”做确定比较，不再要求字段具备页面和区块位置：
-    # - missing：Design 名称未在 PRD 正文任何位置出现（存在性候选，possible_omission）；
+    # - absent：Design 字段名在 PRD 全文一次都没出现（确定性冲突，无需语义判断）；
+    # - missing：名称出现过但没有形成取值口径（存在性候选，possible_omission）；
     # - hallucinated：PRD 页面标题/字段表名称不在 Design 索引名称集合中（确定性幻觉）。
     # Design 操作与 PRD 动作不做一对一名称匹配（动作组织由 LLM 按业务结果重组，属语义判断）。
     pages_expected = [item for item in expected if item["type"] == "page"]
@@ -2325,10 +2330,25 @@ def _compare_indexed_structure(index: dict, content: str, index_module) -> dict:
         item for item in pages_expected
         if _normalize_indexed_value(item["name"]) not in prd_page_names
     ]
-    field_missing = [
-        item for item in fields_expected
-        if _normalize_indexed_value(item["name"]) not in prd_field_names
-    ]
+    # 字段缺失分两级：
+    # - 字段名在整篇 PRD 里一次都没出现 = 确定性冲突（Design 已定义该字段，PRD 完全没提，无需语义判断）；
+    # - 名字出现过但没有形成取值口径 = 可能遗漏（是否算交代需语义判断，交 spm-prd 自检与 Review 归因）。
+    # 这样「字段口径整节删光」不会静默通过，同时不会因中文口径判据的启发式误差直接阻断合格稿。
+    # 整页缺失时字段归属页本身已按页面级 missing 上报，字段不再重复计为 absent，避免同一缺陷两级计数。
+    doc_text_normalized = _normalize_indexed_value(content)
+    field_missing = []
+    field_absent = []
+    for item in fields_expected:
+        norm_name = _normalize_indexed_value(item["name"])
+        if norm_name in prd_field_names:
+            continue
+        page_name = item.get("page_name")
+        if page_name and _normalize_indexed_value(page_name) not in prd_page_names:
+            continue
+        if norm_name and norm_name in doc_text_normalized:
+            field_missing.append(item)
+        else:
+            field_absent.append(item)
     page_hallucinated = [
         {"type": "page", "name": name}
         for name in sorted(set(prd_pages))
@@ -2373,8 +2393,9 @@ def _compare_indexed_structure(index: dict, content: str, index_module) -> dict:
     return {
         "enabled": bool(expected),
         "expected_count": len(pages_expected) + len(fields_expected) + len(operations_expected),
-        "matched_count": len(expected) - len(page_missing) - len(field_missing),
+        "matched_count": len(expected) - len(page_missing) - len(field_missing) - len(field_absent),
         "missing": page_missing + field_missing,
+        "absent": field_absent,
         "hallucinated": page_hallucinated + field_hallucinated,
         "attribute_mismatch": attribute_mismatch,
         "field_name_variants": field_name_variants,
@@ -2386,36 +2407,25 @@ def _compare_indexed_structure(index: dict, content: str, index_module) -> dict:
     }
 
 
-def _find_page_function_ranges(headings: list) -> list:
-    """按“页面功能”标题定位页面正文范围。"""
-    return _find_named_heading_ranges(headings, ("页面功能",))
-
-
 def find_page_body_landing_issues(content: str, headings: list, expected_page_names: list) -> dict:
-    """检查 Design 页面是否在“页面功能”下形成页面级标题落点。
+    """检查 Design 页面是否在模块下形成页面节标题落点。
 
     页面正文中出现页面名不能替代页面标题；正文只在“合并/并入”说明中
     提及目标页面时，交给 Review 判断是否属于有意的页面合并。
     """
-    ranges = _find_page_function_ranges(headings)
-    if not ranges:
+    page_headings = _page_section_headings(headings)
+    if not page_headings:
         return {
             "body_omissions": [],
             "page_merges": [],
             "not_evaluated": True,
-            "reason": "未找到“页面功能”标题，页面正文落点未检查。",
+            "reason": "未找到模块下的页面节标题，页面正文落点未检查。",
         }
-    body_lines = _lines_in_ranges(content, ranges).split("\n")
+    body_lines = content.split("\n")
     normalize = _normalize_indexed_value
-    heading_page_names = set()
-    for start, end, page_function_level in ranges:
-        for heading in headings:
-            if heading["line"] <= start:
-                continue
-            if end is not None and heading["line"] >= end:
-                continue
-            if heading["level"] == page_function_level + 1:
-                heading_page_names.add(normalize(strip_heading_number(heading["title"])))
+    heading_page_names = {
+        normalize(strip_heading_number(heading["title"])) for heading in page_headings
+    }
 
     body_omissions = []
     page_merges = []
@@ -2437,14 +2447,14 @@ def find_page_body_landing_issues(content: str, headings: list, expected_page_na
                 "type": "page",
                 "name": name,
                 "issue": "page_merged",
-                "note": "页面在“页面功能”中与另一页面合并或并入，交 Review 判断合并是否丢失业务结果",
+                "note": "页面在模块下与另一页面合并或并入，交 Review 判断合并是否丢失业务结果",
             })
             continue
         body_omissions.append({
             "type": "page",
             "name": name,
             "issue": "page_body_omission",
-            "note": "页面未在“页面功能”下形成页面级标题，交 Review 判断是否漏页或需补正文",
+            "note": "页面未在模块下形成页面节标题，交 Review 判断是否漏页或需补正文",
         })
     return {"body_omissions": body_omissions, "page_merges": page_merges, "not_evaluated": False}
 
@@ -2566,7 +2576,7 @@ def _resolve_prd_input(project_root: Path, args) -> tuple[str, list, list, str |
 
 
 def _resolve_design_input(project_root: Path, args, is_explicit_legacy: bool, module_scope_error: str | None, content: str) -> dict:
-    """管线阶段 2：解析 Design 事实源与对象单元结构评估。"""
+    """管线阶段 2：解析 Design 事实源与页面结构评估。"""
     manifest_error = None
     if not is_explicit_legacy:
         manifest, files, manifest_error = load_design_manifest(project_root)
@@ -2669,27 +2679,17 @@ def _resolve_design_input(project_root: Path, args, is_explicit_legacy: bool, mo
         structure_source = "legacy-stage-prep"
 
     headings = parse_headings(content)
-    if is_explicit_legacy:
-        structure_evaluation = {
-            "status": "evaluated",
-            "message": "legacy 模式：跳过对象单元结构检查，执行旧版兼容比对。",
-            "found": [],
-            "object_unit_slots": [],
-            "object_units": [],
-            "missing": [],
-        }
-    elif module_scope_error:
+    tables_for_structure = parse_tables_with_context(content, headings)
+    if module_scope_error:
         structure_evaluation = {
             "status": "not_evaluated",
             "message": "未检查：无法唯一定位目标 PRD 模块，未执行确定性比对，不得视为通过。",
             "reason": module_scope_error,
             "found": [],
-            "object_unit_slots": [],
-            "object_units": [],
             "missing": [],
         }
     else:
-        structure_evaluation = evaluate_prd_object_structure(headings)
+        structure_evaluation = evaluate_prd_page_structure(headings, tables_for_structure, content)
 
     if structure_evaluation["status"] != "evaluated":
         source = {
@@ -2700,6 +2700,14 @@ def _resolve_design_input(project_root: Path, args, is_explicit_legacy: bool, mo
             "design_state_source": "not_loaded",
             "design_permission_source": "not_loaded",
         }
+        if structure_evaluation["status"] == "blocked":
+            report = build_structure_not_evaluated_report(structure_evaluation, source, indexed_result)
+            report["evaluation_status"] = "blocked"
+            report["summary"]["check_status"] = "blocked"
+            report["summary"]["note"] = "结构未通过：缺少必留锚点或旧结构；修复标题与表格后重新运行。"
+            report["exit_reason"] = "deterministic_conflict"
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            sys.exit(1)
         print(json.dumps(
             build_structure_not_evaluated_report(structure_evaluation, source, indexed_result),
             ensure_ascii=False,
@@ -2875,6 +2883,21 @@ def _perform_consistency_comparison(
     prd_roles = extract_prd_roles(headings, tables, content)
     role_title_to_id = {r: r for r in design_roles}
     role_result = compare_entities(design_roles, prd_roles, role_title_to_id, None)
+    # 通配角色：`全部适用角色` 等固定集合在比对期覆盖同侧全部具体角色，不产生假 missing/hallucinated。
+    if any(role in WILDCARD_ROLES for role in design_roles) or any(role in WILDCARD_ROLES for role in prd_roles):
+        role_result["missing"] = []
+        role_result["hallucinated"] = []
+        role_result["matched_count"] = max(role_result["matched_count"], min(len(design_roles), len(prd_roles)))
+    # Design 侧角色清单为空时（旧结构或其他提取失败）无从比对，只能标未评估：
+    # PRD 里的每个角色都会被当成幻觉，那不是发现，是缺少对照。
+    if not design_roles:
+        role_result = {
+            "missing": [],
+            "hallucinated": [],
+            "matched_count": 0,
+            "not_evaluated": True,
+            "note": "Design 未提取到角色清单，角色级比对未评估。",
+        }
 
     prd_modules = extract_prd_modules(headings, content)
     module_result = {"missing": [], "hallucinated": [], "matched_count": len(prd_modules), "semantic_only": True}
@@ -2901,11 +2924,21 @@ def _perform_consistency_comparison(
         state_result["matched_count"] = 0
         state_result["missing"] = []
         state_result["hallucinated"] = []
+        # Design 声明了状态机，PRD 却提取不到任何状态：状态迁移表是必写结构（首列须为「状态」），
+        # 不能降级为「未评估」静默通过，否则再出现一轮「状态只画在流程图里」也不会被发现。
+        states_absent = [{
+            "type": "states",
+            "expected_count": len(design_states),
+            "note": "Design 声明状态机，但 PRD 未提取到任何状态；核心状态流转表首列必须是「状态」，且不能只画进流程图。",
+        }]
+    else:
+        states_absent = []
 
     return {
         "field_result": field_result,
         "page_result": page_result,
         "state_result": state_result,
+        "states_absent": states_absent,
         "perm_result": perm_result,
         "perm_page_result": perm_result,
         "prd_perm_pairs": prd_perm_pairs,
@@ -2987,7 +3020,9 @@ def _assemble_and_output_report(
     else:
         perm_result = {"missing": [], "hallucinated": [], "matched_count": 0, "not_evaluated": True}
         perm_pair_result = {"missing": [], "hallucinated": [], "matched_count": 0, "not_evaluated": True}
-        role_result = {"missing": [], "hallucinated": [], "matched_count": 0, "not_evaluated": True}
+        # role_result 不随页面级权限一起置空：它只取决于 `角色权限` 表提取结果与 Design
+        # 角色清单。页面导语提不到角色时仍必须能抓到表里编造的角色，否则反幻觉随可读性
+        # 改造一起静默失效（`:test` 构造用例要求此路径仍 exit 1）。
         permission_inversions = []
         if design_has_perms and not prd_has_perms:
             permission_evaluation = {
@@ -2999,7 +3034,7 @@ def _assemble_and_output_report(
             permission_evaluation = {
                 "status": "not_evaluated",
                 "message": "PRD 以「角色 × 业务能力」矩阵或自然语言表达权限，与 Design 的「页面/操作 × 角色」不是同一 ID 空间，不做页面级确定性比对；两侧事实见 permission_facts，由 AI 逐模块核对。",
-                "note": "未评估不等于通过：须用 permission_facts 的 Design 角色清单与 PRD 角色与能力矩阵逐模块比对。",
+                "note": "未评估不等于通过：须用 permission_facts 的 Design 角色清单与 PRD 角色权限表逐模块比对。",
             }
 
     permission_facts = {
@@ -3067,10 +3102,17 @@ def _assemble_and_output_report(
     indexed_page_hallucinated = [item for item in indexed_result["hallucinated"] if isinstance(item, dict) and item.get("type") == "page"]
     indexed_field_missing = [item for item in indexed_result["missing"] if isinstance(item, dict) and item.get("type") == "field"]
     indexed_page_missing = [item for item in indexed_result["missing"] if isinstance(item, dict) and item.get("type") == "page"]
+    indexed_field_absent = indexed_result.get("absent", [])
+    states_absent = comp.get("states_absent", [])
+
+    # Design 已定义字段在 PRD 全文一次都没出现，属于确定性缺失，计入 deterministic_conflicts。
+    deterministic_conflicts_count += len(indexed_field_absent) + len(states_absent)
 
     classification = {
         "deterministic_conflicts": {
             "fields": field_result["hallucinated"] + indexed_field_hallucinated,
+            "field_absent": indexed_field_absent,
+            "states_absent": states_absent,
             "field_enums": field_result["enum_mismatch"],
             "field_attributes": field_result["deterministic_attribute_mismatch"],
             "internal_fields": field_result["internal_field_issues"],
@@ -3123,6 +3165,7 @@ def _assemble_and_output_report(
         "check_status": "evaluated",
         "total_missing": total_missing,
         "total_hallucinated": total_hallucinated,
+        "total_field_absent": len(indexed_field_absent),
         "total_attribute_mismatch": total_attribute_mismatch,
         "total_deterministic_attribute_mismatch": total_deterministic_attribute_mismatch,
         "total_internal_field_issues": total_internal_field_issues,

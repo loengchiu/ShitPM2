@@ -103,7 +103,7 @@ export default function ListToolbarDemo() {
             {
               key: 'view',
               label: '查看',
-              onClick: () => navigate('/form-demo?mode=view&id=' + encodeURIComponent(record.id)),
+              onClick: () => navigate('/detail?id=' + encodeURIComponent(record.id)),
             },
             {
               key: 'approve',

@@ -9,7 +9,6 @@ import {
   Dropdown,
   Empty,
   Form,
-  Result,
   Row,
   Skeleton,
   Space,
@@ -30,12 +29,11 @@ import {
   UpOutlined,
 } from '@ant-design/icons';
 import {
-  DataStateContext,
   RoleContext,
   ShellContext,
   WorkflowContext,
   resolveFlow,
-  useDataState,
+  useDirtyGuard,
   useRole,
   useShell,
   useWorkflows,
@@ -44,16 +42,16 @@ import DetailList from './DetailList.jsx';
 import PageFooter from './PageFooter.jsx';
 import { injectOperationAnchors } from './anchors.jsx';
 import Chart, { chartAxis, chartPalette } from '../charts/Chart.jsx';
+import { fontSizes } from '../../theme/vben.js';
 
 export {
   RoleContext,
   useRole,
-  DataStateContext,
-  useDataState,
   WorkflowContext,
   useWorkflows,
   ShellContext,
   useShell,
+  useDirtyGuard,
   DetailList,
   PageFooter,
   Chart,
@@ -84,6 +82,11 @@ export function confirmDanger(modal, options = {}) {
     onOk,
     onCancel,
   });
+}
+
+function shouldConfirmAction(action) {
+  if (!action || action.confirm === false) return false;
+  return Boolean(action.confirm || action.danger);
 }
 
 export function useFeedback() {
@@ -188,7 +191,7 @@ function renderActionDescriptors(actions, { role, modal, size, onAction } = {}) 
       return undefined;
     };
     const onClick = () => {
-      if (action.confirm || action.danger) {
+      if (shouldConfirmAction(action)) {
         const cfg = typeof action.confirm === 'object' && action.confirm ? action.confirm : {};
         confirmDanger(modal, {
           title: cfg.title || `确认${action.label}？`,
@@ -272,12 +275,10 @@ export function PageHeader({ prefix, title, subtitle, onBack, actions, className
   );
 }
 
-export function SectionCard({ title, count, extra, stateful = false, children, className = '' }) {
+export function SectionCard({ title, count, extra, loading = false, children, className = '' }) {
   const { token } = theme.useToken();
-  const { state: dataState, onRetry } = useDataState();
   const role = useRole();
   const { modal } = AntdApp.useApp();
-  const effectiveState = stateful ? dataState : 'normal';
 
   const cardTitle =
     count !== undefined && count !== null ? (
@@ -302,28 +303,13 @@ export function SectionCard({ title, count, extra, stateful = false, children, c
     ? renderActionDescriptors(extra, { role, modal })
     : injectOperationAnchors(extra);
 
-  let body = children;
-  if (effectiveState === 'loading') {
-    body = (
-      <Spin spinning>
-        <Skeleton active paragraph={{ rows: 3 }} />
-      </Spin>
-    );
-  } else if (effectiveState === 'empty') {
-    body = <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" />;
-  } else if (effectiveState === 'error') {
-    body = (
-      <Result
-        status="error"
-        title="内容加载失败"
-        extra={
-          <Button size="small" data-ignore-anchor="true" onClick={onRetry}>
-            重新加载
-          </Button>
-        }
-      />
-    );
-  }
+  const body = loading ? (
+    <Spin spinning>
+      <Skeleton active paragraph={{ rows: 3 }} />
+    </Spin>
+  ) : (
+    children
+  );
 
   return (
     <Card className={`proto-section-card ${className}`} title={cardTitle} extra={renderedExtra}>
@@ -356,7 +342,9 @@ export function MetricCard({ title, value, suffix, trend, trendLabel, icon }) {
       </div>
       <div className="proto-metric-card-value" data-token-styled="true" style={{ color: token.colorTextHeading }}>
         {value}
-        {suffix ? <span style={{ fontSize: 14, fontWeight: 400, marginLeft: 4 }}>{suffix}</span> : null}
+        {suffix ? (
+          <span style={{ fontSize: fontSizes.body, fontWeight: 400, marginLeft: 4 }}>{suffix}</span>
+        ) : null}
       </div>
       {trendLabel ? (
         <div className="proto-metric-card-trend" data-token-styled="true" style={{ color: trendColor }}>
@@ -368,17 +356,50 @@ export function MetricCard({ title, value, suffix, trend, trendLabel, icon }) {
   );
 }
 
-export function Toolbar({ children, actions, className = '' }) {
+export function Toolbar({
+  children,
+  actions,
+  onSearch,
+  onReset,
+  searchText = '查询',
+  resetText = '重置',
+  primary = false,
+  className = '',
+}) {
   const role = useRole();
   const { modal } = AntdApp.useApp();
   const renderedActions = Array.isArray(actions)
     ? renderActionDescriptors(actions, { role, modal })
     : injectOperationAnchors(actions);
   const anchoredChildren = injectFormFieldAnchors(children);
+  const hasQueryButtons = typeof onSearch === 'function' || typeof onReset === 'function';
 
   return (
     <div className={`proto-toolbar ${className}`}>
-      <div className="proto-toolbar-main">{anchoredChildren}</div>
+      <div className="proto-toolbar-main">
+        {anchoredChildren}
+        {hasQueryButtons ? (
+          <Space size={8} className="proto-toolbar-inline-actions">
+            {typeof onReset === 'function' ? (
+              <Button data-operation={resetText} onClick={onReset}>
+                {resetText}
+              </Button>
+            ) : null}
+            {typeof onSearch === 'function' ? (
+              <Button
+                type={primary ? 'primary' : 'default'}
+                color={primary ? undefined : 'primary'}
+                variant={primary ? undefined : 'outlined'}
+                icon={<SearchOutlined />}
+                data-operation={searchText}
+                onClick={onSearch}
+              >
+                {searchText}
+              </Button>
+            ) : null}
+          </Space>
+        ) : null}
+      </div>
       {renderedActions ? <div className="proto-toolbar-actions">{renderedActions}</div> : null}
     </div>
   );
@@ -517,6 +538,18 @@ function formatCellValue(val, valueType) {
   if (valueType === 'money' && typeof val === 'number' && Number.isFinite(val)) {
     return val.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
+  if (valueType === 'percent') {
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      return `${val.toFixed(2)}%`;
+    }
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (!trimmed) return '—';
+      if (trimmed.endsWith('%')) return trimmed;
+      const num = Number(trimmed);
+      return Number.isFinite(num) ? `${num.toFixed(2)}%` : `${trimmed}%`;
+    }
+  }
   return val;
 }
 
@@ -553,7 +586,7 @@ function normalizeColumns(cols) {
       title: wrappedTitle,
     };
 
-    if (valueType === 'money' || valueType === 'number') {
+    if (valueType === 'money' || valueType === 'number' || valueType === 'percent') {
       nextCol.align = col.align ?? 'right';
       const origOnCell = col.onCell;
       nextCol.onCell = (record, rowIndex) => {
@@ -562,7 +595,7 @@ function normalizeColumns(cols) {
           ...base,
           style: {
             fontVariantNumeric: 'tabular-nums',
-            ...(valueType === 'money' ? { whiteSpace: 'nowrap' } : {}),
+            whiteSpace: 'nowrap',
             ...(base?.style || {}),
           },
         };
@@ -617,13 +650,10 @@ export function DataTable({
   columns,
   dataSource,
   scopeHint,
-  stateful = true,
   className = '',
   ...tableProps
 }) {
   const role = useRole();
-  const { state: dataState, onRetry } = useDataState();
-  const effectiveState = stateful ? dataState : 'normal';
 
   const resolvedScopeHint =
     typeof scopeHint === 'string'
@@ -632,28 +662,12 @@ export function DataTable({
         ? scopeHint[role.key]
         : '';
 
-  let emptyText =
+  const emptyText =
     emptyTitle !== undefined ? (
       <EmptyState compact icon={<InboxOutlined />} title={emptyTitle} description={emptyDescription} />
     ) : (
       <EmptyState compact icon={<InboxOutlined />} title="暂无数据" />
     );
-
-  if (effectiveState === 'error') {
-    emptyText = (
-      <EmptyState
-        compact
-        icon={<InboxOutlined />}
-        title="数据加载失败"
-        description="请检查网络或筛选条件后重试"
-        action={
-          <Button size="small" data-ignore-anchor="true" onClick={onRetry}>
-            重新加载
-          </Button>
-        }
-      />
-    );
-  }
 
   const normalizedPagination =
     pagination === false
@@ -667,9 +681,6 @@ export function DataTable({
   const { scroll, locale, loading: propLoading, ...restTableProps } = tableProps;
   const normalizedLocale = { ...locale, emptyText };
   const normalizedCols = useMemo(() => normalizeColumns(columns), [columns]);
-  const effectiveDataSource =
-    effectiveState === 'empty' || effectiveState === 'error' ? [] : dataSource;
-  const effectiveLoading = effectiveState === 'loading' ? true : propLoading;
 
   return (
     <div className="proto-data-table-wrap">
@@ -678,8 +689,8 @@ export function DataTable({
       ) : null}
       <Table
         {...restTableProps}
-        loading={effectiveLoading}
-        dataSource={effectiveDataSource}
+        loading={propLoading}
+        dataSource={dataSource}
         columns={normalizedCols}
         className={`proto-data-table ${className}`}
         scroll={scroll === undefined ? { x: 'max-content' } : scroll}
@@ -711,7 +722,7 @@ export function StatusTag({ flow, state, status, text, color }) {
     const tagColor = color || def?.color || 'default';
     const label = text || def?.label || stateStr || '未知状态';
     return (
-      <Tag color={tagColor} data-state={stateStr}>
+      <Tag color={tagColor} bordered={false} data-state={stateStr}>
         {label}
       </Tag>
     );
@@ -726,7 +737,7 @@ export function StatusTag({ flow, state, status, text, color }) {
         : String(mapped.label).trim();
 
   return (
-    <Tag color={color || mapped.color} data-state={rawState}>
+    <Tag color={color || mapped.color} bordered={false} data-state={rawState}>
       {text || mapped.label}
     </Tag>
   );
@@ -740,7 +751,11 @@ export function FlowActions({ flow, record, statusKey = 'status', onAction, hand
   const currentState = record ? record[statusKey] : undefined;
   const stateLabel = flowObj?.states?.[currentState]?.label || currentState || '当前状态';
 
-  const actions = (flowObj?.actions || []).filter((a) => !a.roles || a.roles.includes(role.key));
+  const actions = (flowObj?.actions || []).filter((a) => {
+    if (a.roles && !a.roles.includes(role.key)) return false;
+    if (a.hideWhenDisallowed && a.from && !a.from.includes(currentState)) return false;
+    return true;
+  });
   if (!actions.length) return null;
 
   return (
@@ -761,7 +776,7 @@ export function FlowActions({ flow, record, statusKey = 'status', onAction, hand
           return undefined;
         };
         const handleClick = () => {
-          if (action.confirm || action.danger) {
+          if (shouldConfirmAction(action)) {
             const cfg = typeof action.confirm === 'object' && action.confirm ? action.confirm : {};
             confirmDanger(modal, {
               title: cfg.title || `确认${action.label}？`,
@@ -872,7 +887,7 @@ export function RowActions({ items = [], maxVisible = 3, className = '' }) {
 
   const runItem = (it) => {
     if (!it || typeof it.onClick !== 'function') return;
-    if (it.confirm || it.danger) {
+    if (shouldConfirmAction(it)) {
       const cfg = typeof it.confirm === 'object' && it.confirm ? it.confirm : {};
       confirmDanger(modal, {
         title: cfg.title || `确认${it.label}？`,
@@ -906,7 +921,7 @@ export function RowActions({ items = [], maxVisible = 3, className = '' }) {
         const btn = (
           <Button
             key={it.key || opName}
-            type="text"
+            type="link"
             size="small"
             title={it.label}
             danger={it.danger}
@@ -953,16 +968,31 @@ export function RowActions({ items = [], maxVisible = 3, className = '' }) {
   );
 }
 
-export function FormSection({ title, extra, children, className = '' }) {
+export function FormSection({ title, extra, card = true, children, className = '' }) {
   const role = useRole();
   const { modal } = AntdApp.useApp();
   const renderedExtra = Array.isArray(extra)
     ? renderActionDescriptors(extra, { role, modal })
     : injectOperationAnchors(extra);
+  const content = injectFormFieldAnchors(children);
+
+  if (!card) {
+    return (
+      <div className={`proto-form-section proto-form-section-bare ${className}`}>
+        {title || renderedExtra ? (
+          <div className="proto-bare-section-head">
+            {title ? <span className="proto-bare-section-title">{title}</span> : <span />}
+            {renderedExtra ? <div className="proto-bare-section-extra">{renderedExtra}</div> : null}
+          </div>
+        ) : null}
+        {content}
+      </div>
+    );
+  }
 
   return (
     <Card className={`proto-form-section ${className}`} title={title} extra={renderedExtra}>
-      {injectFormFieldAnchors(children)}
+      {content}
     </Card>
   );
 }
@@ -1003,13 +1033,15 @@ export function EmptyState({ icon, title, description, action, compact, classNam
   );
 }
 
-export function ActionBar({ actions, children, className = '' }) {
+export function ActionBar({ actions, children, footer = true, className = '' }) {
   const { token } = theme.useToken();
   const role = useRole();
+  const { projectConfig } = useShell();
   const { modal } = AntdApp.useApp();
   const content = Array.isArray(actions)
     ? renderActionDescriptors(actions, { role, modal })
     : injectOperationAnchors(children);
+  const footerText = footer === false ? '' : projectConfig?.copyright || '研发单位：广西计算中心';
 
   return (
     <div
@@ -1020,7 +1052,8 @@ export function ActionBar({ actions, children, className = '' }) {
         borderTop: `1px solid ${token.colorBorderSecondary}`,
       }}
     >
-      {content}
+      {footerText ? <div className="page-action-footer">{footerText}</div> : null}
+      <div className="page-action-main">{content}</div>
     </div>
   );
 }

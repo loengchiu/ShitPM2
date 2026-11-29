@@ -1,5 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 
+let leaveChecker = null;
+
+export function setLeaveChecker(fn) {
+  leaveChecker = typeof fn === 'function' ? fn : null;
+}
+
+export function confirmLeave() {
+  if (typeof leaveChecker === 'function') {
+    return Promise.resolve(leaveChecker());
+  }
+  return Promise.resolve(true);
+}
+
 function readLocation() {
   const hash = window.location.hash.replace(/^#/, '') || '/';
   const separator = hash.indexOf('?');
@@ -27,8 +40,16 @@ export function useHashRoute(routes) {
   return { path, query, route };
 }
 
-export function navigate(path) {
+export function navigate(path, options) {
   const nextHash = path.startsWith('#') ? path : '#' + path;
-  if (window.location.hash === nextHash) return;
+  if (window.location.hash === nextHash) return true;
+  if (!options?.force && typeof leaveChecker === 'function') {
+    return Promise.resolve(leaveChecker()).then((ok) => {
+      if (!ok) return false;
+      window.location.hash = nextHash;
+      return true;
+    });
+  }
   window.location.hash = nextHash;
+  return true;
 }

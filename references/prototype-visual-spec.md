@@ -1,19 +1,36 @@
-# Prototype 视觉与样式规范（Ant Design 6 原生默认主题）
+# Prototype 视觉与样式规范（Vben 5 风格视觉 token）
 
-## 主题 token 与原生默认主题
+## 唯一数值源
 
-- 颜色、字体、字阶、圆角、阴影、间距与控件规格全部采用 Ant Design 6 原生默认主题（`src/main.jsx` 直接挂载 `<ConfigProvider locale={zhCN}>`，不加载外部 CSS 主题，不覆盖 `fontFamily`）。
-- 顶层画布与容器背景通过 `<Layout>` 与 `theme.useToken()`（如 `colorBgLayout`、`colorBgContainer`、`colorBorderSecondary`、`colorPrimaryBg`）读取；页面与组件**严禁在 JSX `style` 中写死 `#hex`、`rgb()`、`rgba()` 色值**。
-- 状态语义通过 `StatusTag`（`success` / `processing` / `warning` / `error` / `default`）表达，不在页面内自造颜色映射或第二套主题变量。
+- `src/theme/vben.js` 是视觉数值的唯一权威：导出 `vbenTheme`（Ant Design token 与组件级 token）与 `cssVars`（`--vben-*` CSS 变量）。业务页面与 `global.css` 只读 token，不在 JSX `style` 或 CSS 里写死 `#hex`、`rgb()`、`rgba()`，也不引用未定义的 `var(--xxx)`。
+- 壳层几何：侧栏 `224px`、顶栏 `50px`、页签栏 `38px`；字号正文 `13px`；圆角卡片 `8px`、控件 `6px`、小件 `4px`。
+- 字号固定六档：`11 / 13 / 16 / 19 / 22 / 27`。正文 `13`，区块标题 `16`，页面标题 `19`，大标题 `22`，看板数字 `27`，注释与次要信息 `11`。新增字号前先判断落入哪一档。
+- 间距只用 4 的倍数：`4 / 8 / 12 / 16 / 24 / 32`；页面区块纵向间距 `16`，卡片内边距 `16`，表格单元格纵向 `8px`。
+- 主色 `hsl(212 100% 45%)`（`#006be6`）；语义色（成功/警告/危险/信息/紫）一律读 token，不在页面自造色值。强调色面积不超过页面 `10%`。
 
-## 图表样式（Chart + ECharts）
+## 十条可判定规则
 
-- 所有图表统一使用 `src/shared/charts/Chart.jsx` 导出的 `Chart`、`chartPalette`、`chartAxis`，保证色板与 Ant Design 6 默认主题一致并自动响应顶栏四态。
-- 折线趋势图展开 `chartAxis` 并传入 `color: chartPalette`；占比饼图/环形图使用清晰图例与 `trigger: 'item'` Tooltip；看板页图表总数不超过 4 个；`option` 建议用 `useMemo` 构建，组件内部亦已做序列化防抖。
+1. 一屏一个视觉焦点：每页只有一个主按钮，其余动作降为次按钮或文字按钮。
+2. 字号只用六档；同一区域最多两级字号差，标题不加粗到黑体。
+3. 文字层级用字号 + 字重 + 文字色三档表达（主文 `--vben-color-text`、次要 `-secondary`、辅助 `-tertiary`），不用自造灰色。
+4. 间距只用 4 的倍数；相邻区块间距大于块内间距。
+5. 边框只用于分隔，不做装饰：容器默认无边框，以底色与间距分区；表格与卡片用一条低对比分隔线。
+6. 深度二选一：同一页面不要同时用边框与阴影表达层级，二者不叠加。
+7. 强调色面积不超过 10%：主色只给主按钮、选中态与关键数字。
+8. 数字等宽右对齐：金额、数量、百分比列声明 `valueType`，表头同列对齐。
+9. 状态必须齐全：能产生中断或失败的操作要有 hover / active / focus / disabled / loading / empty / error 的可观察表达。
+10. 两道自检：眯眼测试（看不清细节时层级仍分明）、换皮测试（换主色后除强调色外无残留硬编码颜色）。
 
-## 固定表头与视觉验收边界
+## 组件调用口径
 
-- 壳层顶栏固定高度 `56px`、侧栏宽度 `240px`、区块纵向间距 `16px`；`1440px` 视口宽度下页面与容器不得横向溢出。
-- 表格列按数据类型声明 `valueType`（`'money'` / `'number'` 右对齐等宽且金额不换行，`'text'` 单行省略加 Tooltip，`'status'` 接 `StatusTag`），表头保持单行不换行；操作列设 `fixed: 'end'` 与 `nowrap`（新代码固定列统一使用 `fixed: 'start' | 'end'`）。
-- **固定表头（sticky header）**：数据行超过一屏时为 `DataTable` 传入 `sticky` 或 `scroll={{ x: 'max-content', y: <高度> }}`；一屏可完整展示的短表不固定表头。
-- **视觉验收边界**：DOM 锚点、颜色硬编码、一视图单主按钮、表头换行与横向溢出由 `devcheck.js` 与浏览器检查确认；信息层级、内容密度、品牌感觉与审美等主观质量由人工或视觉模型验收，不得把脚本通过写成主观视觉通过。
+- 空数据由数据本身表达：已取消顶栏「数据状态」入口与 `DataStateContext`，`DataTable` / `Chart` / `SectionCard` / `DetailList` 均无 `stateful` 与四态分支，只保留 `loading`。
+- 图表统一 `Chart` + `chartPalette` + `chartAxis`，不另建色板；看板图表不超过 4 个。
+- `DetailList` 无外框，标签列用 `13px` 次要文字色、`: ` 分隔符关闭；Modal/Drawer 内 `DetailList` / `FormSection` 传 `card={false}`。
+- 存在 `ActionBar` 的页面由操作栏承载版权文字，`PageFooter` 自动隐藏，不重复渲染。
+- 状态标签用 `StatusTag`（无边框），不在页面内自造颜色映射。
+
+## 验收边界与指标口径
+
+- 可观察项由 `devcheck.js` 与浏览器巡检确认；信息层级、密度、品牌感觉与审美由人工或视觉模型验收，脚本通过不等于视觉通过。
+- 指标口径：字号档位全部落在六档内；硬编码颜色数为 `0`；带边框元素占比取「列表页与详情页」均值（`computed border-width > 0` 的可见元素数 ÷ 全部可见元素数）；首屏焦点数 = `1`（以页头主按钮数为代理判据）。
+- 维护提醒：改动 `src/shared/**`、`src/theme/vben.js` 或共享样式后必须重跑 `node $BUNDLE/scripts/prototype-runtime-builder/build.mjs` 重建 `vendor/runtime.js`，否则浏览器仍加载旧共享组件。
