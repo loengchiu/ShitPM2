@@ -1,20 +1,21 @@
-import { Button, Card, Result } from 'antd';
+import Result from '../shared/ui/primitives/result.jsx';
+import { Button } from '../shared/ui/primitives/button.jsx';
 import { useShell } from './ui/contexts.jsx';
 
 export default function NotFound() {
   const { navigate, homePath } = useShell();
   return (
-    <Card>
+    <div className="rounded-xl border border-border bg-card shadow-sm">
       <Result
         status="404"
         title="页面不存在"
-        subTitle="当前访问的页面路径无效或尚未登记。"
+        description="当前访问的页面路径无效或尚未登记。"
         extra={
-          <Button type="primary" data-ignore-anchor="true" onClick={() => navigate(homePath || '/')}>
+          <Button data-ignore-anchor="true" onClick={() => navigate(homePath || '/')}>
             返回首页
           </Button>
         }
       />
-    </Card>
+    </div>
   );
 }

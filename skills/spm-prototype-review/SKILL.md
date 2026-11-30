@@ -1,6 +1,6 @@
 ---
 name: spm-prototype-review
-description: "Prototype Review：独立审查零构建 Prototype 的文件结构、浏览器预览、DOM 锚点、Design 一致性、状态权限表达与 Ant Design 6 规范执行。触发于用户要求审查 Prototype；只输出独立第二意见，不修改、修复或推进。"
+description: "Prototype Review：独立审查零构建 Prototype 的文件结构、浏览器预览、DOM 锚点、Design 一致性、状态权限表达与 shadcn/Radix 规范执行。触发于用户要求审查 Prototype；只输出独立第二意见，不修改、修复或推进。"
 ---
 
 ## 目的与边界
@@ -27,7 +27,7 @@ python $BUNDLE/scripts/python/prototype-consistency-check.py --project-root .
 **完成条件**：一致性结果已作为审查证据记录；脚本结果不是 Review 启动门禁。
 4. 读取 `$BUNDLE/contracts/review-checklist.md`、`$BUNDLE/contracts/prototype-review-checklist.md`、`$BUNDLE/references/prototype-writing.md`、`references/prototype-page-types.md`、`references/prototype-visual-spec.md` 与 `references/prototype-visual-craft.md`。**完成条件**：专项契约的每个适用结构、内容和一致性检查项均有证据和结论。
 5. 从 Design 页面清单提取全部页面，与 `src/routes.jsx` 逐项对照 `存在 / 缺失 / 幻觉`；结合 DOM 锚点与页面代码核对字段、状态、主路径、权限、操作限制、异常反馈和 Design 未授权高影响行为。**完成条件**：每个页面和关键对象都有明确结论或待决策标记。
-6. 执行五条专项检查：**① 角色差异与状态机表达**——核对顶栏角色切换器（切换后无权限页签清理、受限路由 403 拦截）、`workflow.js` 与 `FlowActions`/`DetailList`/`DataTable` 的四级权限表达（无权限不渲染、状态不满足 `disabled` + 悬浮原因、自定义意见弹窗设 `confirm: false`、不用 `?mode=` 替代状态机、只读不用禁用输入框、数据范围按角色切换实测数据差异）；**② 视觉 token 与布局合规**——无硬编码色值、未定义 `var(--xxx)` 或旧主题残留，字号全部落在六档（`11/13/16/19/22/27`），侧栏 `224` / 顶栏 `50` / 页签栏 `38` 与样张一致，一屏只有一主按钮，边框只做分隔不叠加阴影，间距为 4 的倍数，一级页不渲染 `PageHeader`，区块间距、页脚与 `ActionBar` 吸底、单行 `Toolbar`（无死表单）、Modal/Drawer 内 `DetailList`/`FormSection` 设 `card={false}`、百分比用 `valueType: 'percent'` 与默认 `scroll={{ x: 'max-content' }}` 合规；**③ 图标、图表与四类 DOM 锚点**——业务页面从 `@ant-design/icons` 导入真实存在的官方图标名，不引入其他图标库，不臆造图标名；图表走 `Chart`；业务页面 JSX 不手写 `data-page`/`data-field`/`data-operation`/`data-state`，由共享组件自动输出；**④ 项目名与页脚口径**——`src/project.config.js` 的 `name`（以及渲染后的 `document.title`/Brand）已设为真实项目名称，非占位符；**⑤ 界面文案业务化**——无面向研发的规则说明、计算公式、触发机制、解释性横幅或解释性括号。**完成条件**：每个适用项均有证据和结论；不存在的场景标记不适用；表现问题与语义问题分开标注且不修改源码。
+6. 执行六条专项检查：**① 角色差异与状态机表达**——核对顶栏角色切换器（切换后无权限页签清理、受限路由 403 拦截）、`workflow.js` 与 `FlowActions`/`DetailList`/`DataTable` 的四级权限表达（无权限不渲染、状态不满足 `disabled` + 悬浮原因、自定义意见弹窗设 `confirm: false`、不用 `?mode=` 替代状态机、只读不用禁用输入框、数据范围按角色切换实测数据差异）；**② 视觉 token 与布局合规**——无硬编码色值、未定义 `var(--xxx)` 或旧主题残留，字号落在 `12/13/14/16/18/20/24`（`18` 仅官方弹窗与空态标题），侧栏 `256` / 顶栏 `56` / 页签栏 `40` 与样张一致，页面 token 与 `.interface-design/system.md` 一致，一屏只有一主按钮，边框只做分隔不叠加阴影，间距为 4 的倍数，一级页不渲染 `PageHeader`，区块间距、页脚与 `ActionBar` 吸底、单行 `Toolbar`（无死表单）、Modal/Drawer 内 `DetailList`/`FormSection` 设 `card={false}`、百分比用 `valueType: 'percent'` 与默认 `scroll={{ x: 'max-content' }}` 合规；**③ 图标、图表与四类 DOM 锚点**——业务页面从 `lucide-react` 导入真实存在的官方图标名，不引入其他图标库，不臆造图标名；图表走 `Chart`（ECharts）；业务页面 JSX 不手写 `data-page`/`data-field`/`data-operation`/`data-state`，由共享组件自动输出；**④ 项目名与页脚口径**——`src/project.config.js` 的 `name`（以及渲染后的 `document.title`/Brand）已设为真实项目名称，非占位符；**⑤ 界面文案业务化**——无面向研发的规则说明、计算公式、触发机制、解释性横幅或解释性括号；**⑥ 页面设计判断证据**——关键页有「主任务/信息优先级/区块节奏/规则覆盖」四项判断且与页面一致，页面体现主次（非等宽卡片机械堆叠）、区块节奏服务主任务、未整页照搬示例结构；判断卡与页面不一致或整页复刻示例按 `content` P2 记录。**完成条件**：每个适用项均有证据和结论；不存在的场景标记不适用；表现问题与语义问题分开标注且不修改源码。
 7. 按公共契约写入 `.workflow/reviews/prototype-review-N.md`。**完成条件**：结论符合三档门槛，每个 P0/P1 可追溯到位置、影响和建议，逐页面结果、三类问题分布及上游同步信息完整；输出后停止。
 
 ## 判定与失败

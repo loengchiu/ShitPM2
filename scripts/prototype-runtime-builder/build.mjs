@@ -1,36 +1,52 @@
-import fs from 'node:fs';
+// 一次性打包脚本：维护模板时执行 npm install && npm run build。
+// 生成物写入 templates/prototype/vendor/，业务项目不参与构建。
+import { build } from 'esbuild';
+import { cp, mkdir, readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import * as esbuild from 'esbuild';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(__dirname, '..', '..');
-const vendorDir = path.join(repoRoot, 'templates', 'prototype', 'vendor');
-const nodeModulesDir = path.join(__dirname, 'node_modules');
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(here, '../..');
+const vendorDir = path.join(repoRoot, 'templates/prototype/vendor');
+const require = createRequire(import.meta.url);
 
-fs.mkdirSync(vendorDir, { recursive: true });
+async function buildRuntime() {
+  await build({
+    entryPoints: [path.join(here, 'src/runtime-entry.jsx')],
+    bundle: true,
+    format: 'iife',
+    platform: 'browser',
+    target: ['es2020'],
+    minify: true,
+    legalComments: 'none',
+    outfile: path.join(vendorDir, 'runtime.js'),
+    define: { 'process.env.NODE_ENV': '"production"' },
+    loader: { '.js': 'jsx' },
+  });
+}
 
-await esbuild.build({
-  entryPoints: [path.join(__dirname, 'src', 'runtime-entry.jsx')],
-  outfile: path.join(vendorDir, 'runtime.js'),
-  bundle: true,
-  minify: true,
-  format: 'iife',
-  platform: 'browser',
-  target: ['chrome100', 'edge100'],
-  jsx: 'automatic',
-  nodePaths: [nodeModulesDir],
-  define: {
-    'process.env.NODE_ENV': '"production"',
-  },
+async function copyTailwindBrowser() {
+  const pkgPath = require.resolve('@tailwindcss/browser/package.json');
+  const pkg = JSON.parse(await readFile(pkgPath, 'utf8'));
+  const mainField = typeof pkg.browser === 'string' ? pkg.browser : pkg.main || pkg.module;
+  await cp(path.resolve(path.dirname(pkgPath), mainField), path.join(vendorDir, 'tailwind-browser.js'));
+}
+
+async function main() {
+  await mkdir(vendorDir, { recursive: true });
+  await buildRuntime();
+  await copyTailwindBrowser();
+  const stat = async (file) => {
+    const buf = await readFile(path.join(vendorDir, file));
+    return `${(buf.length / 1024).toFixed(0)} KB`;
+  };
+  console.log('runtime.js      ', await stat('runtime.js'));
+  console.log('tailwind-browser', await stat('tailwind-browser.js'));
+  console.log('babel.min.js    ', await stat('babel.min.js'));
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
 });
-
-const babelSrc = path.join(nodeModulesDir, '@babel', 'standalone', 'babel.min.js');
-const babelDst = path.join(vendorDir, 'babel.min.js');
-fs.copyFileSync(babelSrc, babelDst);
-
-const runtimeStat = fs.statSync(path.join(vendorDir, 'runtime.js'));
-const babelStat = fs.statSync(babelDst);
-console.log(
-  `Built vendor assets:\n- ${path.relative(repoRoot, path.join(vendorDir, 'runtime.js'))}: ${(runtimeStat.size / 1024 / 1024).toFixed(2)} MB\n- ${path.relative(repoRoot, babelDst)}: ${(babelStat.size / 1024 / 1024).toFixed(2)} MB`,
-);

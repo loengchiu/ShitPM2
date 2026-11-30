@@ -52,14 +52,14 @@ DESIGN = """# 测试系统 Design
 | 已完成 | 已结单 | — | — | — | 终态 |
 """
 
-DEFAULT_ROUTES = """import { OrderedListOutlined } from '@ant-design/icons';
+DEFAULT_ROUTES = """import { ListOrdered } from 'lucide-react';
 import Home from './modules/home/Home.jsx';
 import Orders from './modules/orders/Orders.jsx';
 import NotFound from './shared/NotFound.jsx';
 
 export const routes = [
   { path: '/', title: '首页', component: Home, menu: true, module: null, pinned: true },
-  { path: '/orders', title: '订单列表', component: Orders, menu: true, module: '测试', icon: <OrderedListOutlined /> },
+  { path: '/orders', title: '订单列表', component: Orders, menu: true, module: '测试', icon: <ListOrdered /> },
   { path: '*', title: '页面不存在', component: NotFound, menu: false },
 ];
 """

@@ -1,91 +1,50 @@
-// 状态机与动作权限配置：所有状态标签与业务流转按钮由此数据驱动，页面不手写颜色映射或 if/else 按钮判断。
-// 生成业务原型时，states / actions / roles 必须逐条来自 Design 状态机与权限矩阵；
-// 高影响权限（数据范围、审批链、谁能删谁、跨组织可见性、金额口径）未在 Design 明确时，必须先向用户确认，不得在此静默推断。
-
+// 状态机与动作权限：状态标签、颜色和流转按钮全部由此数据驱动，页面不写 if/else 按钮判断。
 export const workflows = {
   bill: {
+    label: '账单',
     states: {
-      draft: { label: '草稿', color: 'default' },
-      pending: { label: '待确认', color: 'warning' },
-      confirmed: { label: '已确认', color: 'processing' },
-      settled: { label: '已缴清', color: 'success' },
-      rejected: { label: '已驳回', color: 'error' },
+      draft: { label: '草稿', tone: 'muted' },
+      pending: { label: '待确认', tone: 'warning' },
+      confirmed: { label: '已确认', tone: 'info' },
+      settled: { label: '已缴清', tone: 'success' },
+      rejected: { label: '已驳回', tone: 'danger' },
     },
     actions: [
-      {
-        key: 'submit',
-        label: '提交确认',
-        operation: '提交确认',
-        from: ['draft', 'rejected'],
-        roles: ['admin', 'manager', 'operator'],
-        primary: true,
-        disabledReason: '仅草稿或已驳回账单可提交确认',
-      },
-      {
-        key: 'confirm',
-        label: '确认账单',
-        operation: '确认账单',
-        from: ['pending'],
-        roles: ['admin', 'manager'],
-        primary: true,
-        disabledReason: '仅待确认账单可执行确认',
-      },
-      {
-        key: 'settle',
-        label: '登记核销',
-        operation: '登记核销',
-        from: ['confirmed'],
-        roles: ['admin', 'manager'],
-        primary: true,
-        disabledReason: '仅已确认账单可执行核销',
-      },
-      {
-        key: 'reject',
-        label: '驳回账单',
-        operation: '驳回账单',
-        from: ['pending'],
-        roles: ['admin', 'manager'],
-        danger: true,
-        confirm: {
-          title: '确认驳回该账单？',
-          scope: '驳回后账单将退回经办人重新修改，当前审批记录保留。',
-        },
-        disabledReason: '仅待确认账单可驳回',
-      },
+      { key: 'submit', label: '提交确认', from: ['draft', 'rejected'], roles: ['admin', 'manager', 'operator'], primary: true, next: 'pending', successMessage: '账单已提交确认', disabledReason: '仅草稿或已驳回账单可提交确认' },
+      { key: 'confirm', label: '确认账单', from: ['pending'], roles: ['admin', 'manager'], primary: true, next: 'confirmed', successMessage: '账单已确认', disabledReason: '仅待确认账单可执行确认' },
+      { key: 'settle', label: '登记核销', from: ['confirmed'], roles: ['admin', 'manager'], primary: true, next: 'settled', successMessage: '账单已核销', disabledReason: '仅已确认账单可执行核销' },
+      { key: 'reject', label: '驳回', from: ['pending'], roles: ['admin', 'manager'], danger: true, confirm: '确认驳回该账单？驳回后可修改并重新提交。', next: 'rejected', successMessage: '账单已驳回', disabledReason: '仅待确认账单可驳回' },
     ],
   },
-  outbound: {
+  stock: {
+    label: '出库申请',
     states: {
-      draft: { label: '草稿', color: 'default' },
-      reviewing: { label: '待审批', color: 'warning' },
-      approved: { label: '已通过', color: 'success' },
-      returned: { label: '已退回', color: 'error' },
+      draft: { label: '草稿', tone: 'muted' },
+      submitted: { label: '已提交', tone: 'warning' },
+      approved: { label: '已审批', tone: 'success' },
     },
     actions: [
-      {
-        key: 'approve',
-        label: '审批通过',
-        operation: '审批通过',
-        from: ['reviewing'],
-        roles: ['admin', 'manager'],
-        primary: true,
-        disabledReason: '仅待审批申请可执行审批',
-      },
-      {
-        key: 'return',
-        label: '退回修改',
-        operation: '退回修改',
-        from: ['reviewing'],
-        roles: ['admin', 'manager'],
-        danger: true,
-        confirm: {
-          title: '确认退回出库申请？',
-          scope: '退回后需由申请人补齐信息后重新提交。',
-        },
-        disabledReason: '仅待审批申请可退回',
-      },
+      { key: 'submit', label: '提交申请', from: ['draft'], roles: ['admin', 'manager', 'operator'], primary: true, next: 'submitted', successMessage: '申请已提交' },
+      { key: 'approve', label: '审批通过', from: ['submitted'], roles: ['admin', 'manager'], primary: true, next: 'approved', successMessage: '申请已审批' },
     ],
   },
 };
+
+export function getWorkflow(key) {
+  return workflows[key];
+}
+
+export function getStateMeta(workflowKey, state) {
+  const workflow = workflows[workflowKey];
+  return (workflow && workflow.states[state]) || { label: state || '未知', tone: 'muted' };
+}
+
+export function getAvailableActions(workflowKey, state, roleKey) {
+  const workflow = workflows[workflowKey];
+  if (!workflow) return [];
+  return workflow.actions
+    .filter((action) => action.from.includes(state))
+    .map((action) => ({ ...action, allowed: !action.roles || action.roles.includes(roleKey) }));
+}
 
 export default workflows;

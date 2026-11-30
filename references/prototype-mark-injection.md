@@ -51,7 +51,7 @@
 原型共享组件与壳层自动输出的语义 DOM 属性，以 [四类 DOM 锚点契约](prototype-writing.md#四类-dom-锚点契约唯一权威定义) 为唯一权威定义。标注运行时按「页面名 + 控件名 + 锚点（+ 可选第 4 段区块或弹窗名）」消费这些 DOM 属性（`StatusTag` 输出的 `[data-state]` 仅供本地自检与审查使用，不作标注匹配键）：
 
 - `field`（字段与列）：匹配 `DataTable` 表头 `<th>` 与 `DetailList` 展示字段的 `[data-field]`；列表 `dataIndex` 为英文键而 Design 字段为中文时，依赖原型列定义显式声明的 `field: '<Design字段名>'`。
-- `input`（表单控件）：匹配 `FormSection`、`QueryCard`、`Toolbar` 中包裹录入控件的 `.proto-field-control[data-field]`，回退 `.ant-form-item-label [data-field]`。
+- `input`（表单控件）：匹配 `FormSection`、`QueryCard`、`Toolbar` 中包裹录入控件的 `.proto-field-control[data-field]`，回退 `label [data-field]`。
 - `action`（按钮操作）：匹配 `FlowActions`、`BatchBar`、`RowActions`、`ActionBar`、`PageHeader`、`SectionCard`、`IconButton` 等按钮输出的 `[data-operation]:not([data-ignore-anchor="true"])`。
 - `page`（页面规则）：按 `[data-page]` 的值匹配路由页面名，**不出角标**；流程规则、状态流转与整页数据范围直接在左下角「本页 N 条备注」面板顶部展开。
 
@@ -112,10 +112,7 @@
 - **默认三段、碰撞再用第 4 段**：
   - 同一页面内 `(控件名, 锚点)` 唯一时保持三段 `## 编号 控件名 锚点`。同页同控件名但锚点不同（例如筛选条件 `input` 与表格列 `field`）已由结构选择器天然区分，不加第 4 段。
   - 同一页面内不同区块、弹窗或抽屉存在相同的 `(控件名, 锚点)` 时（例如列表筛选区 `QueryCard` 与新增弹窗均存在「备注 input」），在 `##` 行尾以单空格分隔附加第 4 段 `区块或弹窗名`。
-- **容器标题匹配来源**：
-  - 弹窗与抽屉：匹配可见 `.ant-modal` 内的 `.ant-modal-title`，或 `.ant-drawer` 内的 `.ant-drawer-title`。
-  - 卡片与详情区块：匹配 `.ant-card` 内的 `.ant-card-head-title` 或内部 `.ant-descriptions-title`。
-  - 筛选区块：匹配 `.proto-query-card`（固定识别 `筛选条件`、`查询条件`、`筛选区`、`查询区` 四个标题别名）。
+- **容器标题匹配来源**：统一按 `[data-mark-scope="<区块名>"]` 属性值匹配；`SectionCard` / `FormSection` / `DetailList` / `QueryCard` / `Toolbar` / 弹层内容区均输出该属性，值为区块标题文本。
 - **执行步骤**：
   1. 先执行生成脚本：当同一 `(页面名, 控件名, 锚点)` 跨多个非空 Design `table.block` 出现时，脚本自动附加对应的 `table.block` 名称作为第 4 段。
   2. 人工新增或微调第 4 段时，核对第 4 段文字与页面实际渲染的弹窗标题、卡片标题或 `筛选条件` 逐字一致。
@@ -182,20 +179,20 @@ python $BUNDLE/scripts/python/prototype-mark-notes.py <项目根> --write   # �
 运行时必须遵守以下执行契约：
 
 - **页面名与 Portal 作用域**：
-  - 始终从 `#root` 内的 `[data-page]` 属性读取当前 `pageName`，用于筛选 `notes.md` 对应页面段落。
-  - 每轮收集前检查可见 AntD 弹层 `overlayRoots()`（`.ant-modal-wrap, .ant-drawer-content-wrapper` 且尺寸宽高均大于 0；`.ant-modal-root` 常驻无尺寸，不可作为打开依据）。
-  - 存在可见弹层时，控件匹配作用域切换为可见弹层根节点（AntD Modal/Drawer 通过 Portal 挂载在 `document.body` 下、`[data-page]` 外部），同时隐藏遮罩下的页面角标；无弹层时作用域为 `[data-page="<pageName>"]`。
+  - 始终从 `#root` 内的可见 `[data-page]` 属性读取当前 `pageName`（排除 `[data-page-inactive]`），用于筛选 `notes.md` 对应页面段落。
+  - 每轮收集前检查可见弹层 `overlayRoots()`（`[role=dialog]:visible, [role=alertdialog]:visible` 且尺寸宽高均大于 0）。
+  - 存在可见弹层时，控件匹配作用域切换为可见弹层根节点（Radix 通过 Portal 挂载在 `document.body` 下、`[data-page]` 外部），同时隐藏遮罩下的页面角标；无弹层时作用域为 `[data-page="<pageName>"]`。
 - **第 4 段容器收窄**：
-  - 当条目带第 4 段 `区块或弹窗名` 时，先在当前作用域内匹配标题相符的容器（`.ant-modal` / `.ant-drawer` / `.ant-card` / `.proto-query-card`），再于该容器内部执行后续结构化选择器；未找到目标容器时不跨区查找。
+  - 当条目带第 4 段 `区块或弹窗名` 时，先在当前作用域内匹配 `[data-mark-scope="<区块名>"]` 容器，再于该容器内部执行后续结构化选择器；未找到目标容器时不跨区查找。
 - **结构化选择器（避免错挂单元格与小号标签）**：
-  - 所有选择器必须先排除 `.ant-table-measure-row` 内的隐藏测量节点，且元素必须满足 `rect.width > 0 && rect.height > 0`；同一条目命中多个节点时仅取文档序首个可见节点。
-  - `field`：按 `th [data-field="<name>"]` → `.ant-descriptions-item-label [data-field="<name>"]` → `.ant-descriptions-item-content [data-field="<name>"]` → 排除 `.proto-field-control` 与 `td [data-field]` 的 `[data-field="<name>"]` 顺序取首个可见元素。
-  - `input`：按 `.proto-field-control[data-field="<name>"]` → 回退 `.ant-form-item-label [data-field="<name>"]` 取首个可见元素（绝不命中 `th` 或 `td`；`QueryCard` 折叠项因 `display: none` 不可见时自动跳过，待点「展开」后重扫再挂）。
+  - 所有选择器必须先排除隐藏页签（`[data-page][hidden]`、`[data-page-inactive]` 祖先），且元素必须满足 `rect.width > 0 && rect.height > 0`；同一条目命中多个节点时仅取文档序首个可见节点。
+  - `field`：按 `th [data-field="<name>"]` → `dt [data-field="<name>"], dd [data-field="<name>"]` → `td [data-field="<name>"]` → 排除 `.proto-field-control` 的 `[data-field="<name>"]` 顺序取首个可见元素。
+  - `input`：按 `.proto-field-control[data-field="<name>"]` → 回退 `label [data-field="<name>"]` 取首个可见元素（绝不命中 `th` 或 `td`；`QueryCard` 折叠项不可见时自动跳过，待点「展开」后重扫再挂）。
   - `action`：匹配 `[data-operation="<name>"]:not([data-ignore-anchor="true"])` 取首个可见元素。
   - `page`：不查找控件节点，按 `pageName` 归入左下角面板顶部内联展开。
 - **冷启动与常驻监听**：
   - 获取并解析 `notes.md` 后立即首帧扫描，无固定轮询时间上限。
-  - 在 `document.body` 挂载**常驻 `MutationObserver`**，监听 `{ childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'data-page'] }`，配合 `requestAnimationFrame`（或 150ms 节流）以及 `resize` / 捕获阶段 `scroll` 事件刷新位置，自然覆盖预打包大脚本冷加载、路由切换、弹窗开合、分步表单与筛选区折叠切换。
+  - 在 `document.body` 挂载**常驻 `MutationObserver`**，监听 `{ childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'data-page', 'data-page-inactive', 'data-mark-scope'] }`，配合 `requestAnimationFrame`（或 150ms 节流）以及 `resize` / 捕获阶段 `scroll` 事件刷新位置，自然覆盖预加载冷启动、路由切换、弹窗开合、分步表单与筛选区折叠切换。
 
 ## HTML 回退判定
 

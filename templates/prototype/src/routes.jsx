@@ -1,75 +1,24 @@
-import {
-  AccountBookOutlined,
-  ContainerOutlined,
-  HomeOutlined,
-  OrderedListOutlined,
-  SettingOutlined,
-  UnorderedListOutlined,
-} from '@ant-design/icons';
-import Home from './modules/home/Home.jsx';
-import ListQueryDemo from './modules/demo/ListQueryDemo.jsx';
-import ListToolbarDemo from './modules/demo/ListToolbarDemo.jsx';
-import FormDemo from './modules/demo/FormDemo.jsx';
-import ConfigFormDemo from './modules/demo/ConfigFormDemo.jsx';
-import DetailDemo from './modules/demo/DetailDemo.jsx';
+import { FileText } from 'lucide-react';
 import NotFound from './shared/NotFound.jsx';
 
-// 路由注册表：页面名（title）必须与 Design 逐字一致；menu: true 为一级页面（壳层不渲染 PageHeader）
-// 内页（下钻详情、多步表单等）登记为 menu: false，由列表/详情按钮跳转进入
+// 路由注册表：title 必须与 Design 页面名逐字一致。
+// 模板默认不带业务页面：首次生成时在 src/modules/<模块>/ 下新建页面并在此登记。
+// 业务版式与组件组合的参考样例见同目录 examples/（不进入默认路由，不参与项目交付）。
+// 侧栏只有菜单层级，没有分组：一级 = module；二级 = menu && !parent；三级 = menu && parent。
 export const routes = [
-  { path: '/', title: '首页', component: Home, menu: true, module: null, pinned: true, icon: <HomeOutlined /> },
-  {
-    path: '/list-query',
-    title: '账单管理',
-    component: ListQueryDemo,
-    menu: true,
-    module: '收费管理',
-    group: '账单台账',
-    icon: <OrderedListOutlined />,
-  },
-  {
-    path: '/config-form',
-    title: '计费规则配置',
-    component: ConfigFormDemo,
-    menu: true,
-    module: '收费管理',
-    group: '规则设置',
-    icon: <SettingOutlined />,
-    roles: ['admin', 'manager'],
-  },
-  {
-    path: '/list-toolbar',
-    title: '出库记录',
-    component: ListToolbarDemo,
-    menu: true,
-    module: '资产管理',
-    group: '出库台账',
-    icon: <UnorderedListOutlined />,
-  },
-  {
-    path: '/detail',
-    title: '商户详情',
-    component: DetailDemo,
-    menu: false,
-    module: '收费管理',
-  },
-  {
-    path: '/form-demo',
-    title: '出库申请',
-    component: FormDemo,
-    menu: false,
-    module: '资产管理',
-  },
-  { path: '*', title: '页面不存在', component: NotFound, menu: false },
+  { path: '*', title: '页面不存在', component: NotFound, menu: false, icon: FileText },
 ];
 
-export const groupIcons = {
-  账单台账: <AccountBookOutlined />,
-  规则设置: <SettingOutlined />,
-  出库台账: <ContainerOutlined />,
-};
+export const moduleIcons = {};
 
-export const moduleIcons = {
-  收费管理: <AccountBookOutlined />,
-  资产管理: <ContainerOutlined />,
-};
+export function findRoute(path) {
+  return routes.find((route) => route.path === path) || routes.find((route) => route.path === '*');
+}
+
+export function findHomeRoute(role) {
+  const home = routes.find((route) => route.pinned);
+  if (home && (!role || !home.roles || home.roles.includes(role.key))) return home;
+  return routes.find((route) => route.menu && route.path !== '*') || null;
+}
+
+export default routes;

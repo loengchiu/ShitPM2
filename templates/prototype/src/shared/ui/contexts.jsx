@@ -1,9 +1,14 @@
 import { createContext, useContext, useEffect } from 'react';
 
 export const RoleContext = createContext({ key: 'admin', name: '管理员' });
+export const RoleSetterContext = createContext(() => {});
 
 export function useRole() {
   return useContext(RoleContext);
+}
+
+export function useRoleSetter() {
+  return useContext(RoleSetterContext);
 }
 
 export const WorkflowContext = createContext({});
@@ -19,6 +24,7 @@ export const ShellContext = createContext({
   navigate: () => {},
   homePath: '/',
   registerLeaveGuard: null,
+  setRole: () => {},
 });
 
 export function useShell() {
@@ -41,8 +47,6 @@ export function useDirtyGuard(dirty, message = '当前页面有未保存的修�
 
 export function resolveFlow(flow, workflows) {
   if (!flow) return null;
-  if (typeof flow === 'string') {
-    return (workflows && workflows[flow]) || null;
-  }
+  if (typeof flow === 'string') return (workflows && workflows[flow]) || null;
   return flow;
 }

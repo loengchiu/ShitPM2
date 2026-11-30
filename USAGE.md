@@ -240,7 +240,7 @@ PRD、Prototype 通过 `.workflow/provenance/` 记录各业务模块实际读取
 - 业务流程、角色权限、核心状态和产品边界与 Design 一致；
 - 原型标题（`src/project.config.js` 的 `name`，自动同步到 `document.title` 与壳层 Brand）统一设为真实项目名称，不使用「原型系统」「项目名称」等默认占位；
 - 原型界面文案必须面向真实业务用户，严禁出现面向研发的规则说明、计算公式、触发时机、系统处理机制、实现口径或解释性括号；不可见规格若需标注，由 `spm-prototype-mark` 承载；
-- 采用零构建 React 18 + Ant Design 6 原生默认主题模板；`src/` 是唯一编辑源，`vendor/` 禁止手动修改；
+- 采用零构建 React 19 + shadcn/Radix + Tailwind 浏览器运行时模板；`src/` 是唯一编辑源，`vendor/` 禁止手动修改；
 - 正式交付前运行 `prototype-consistency-check.py` 与 `prototype-inspect.mjs`（自动托管只读服务遍历路由、角色、四态、安全弹层、`devcheck.js` 与布局探针），补充流转/表单定点交互与截图复核；不使用状态组件的页面记录不适用；
 - 用户通过双击 `原型工具.bat` 完成本地预览（1）与上传 Cloudflare Pages（2），不需要安装 `node_modules` 或输入构建命令；
 - 发现必须改变业务行为才能完成原型时返回 Design，不在页面中静默发明规则；

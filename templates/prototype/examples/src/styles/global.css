@@ -1,0 +1,243 @@
+/* 视觉 token：shadcn 语义色 + 中文排版 + 壳层尺寸 */
+@layer base {
+  :root {
+    --radius: 0.625rem;
+    --background: oklch(1 0 0);
+    --foreground: oklch(0% 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0% 0 0);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0% 0 0);
+    --primary: oklch(0% 0 0);
+    --primary-foreground: oklch(0.985 0 0);
+    --secondary: oklch(0.97 0 0);
+    --secondary-foreground: oklch(0.205 0 0);
+    --muted: oklch(0.97 0 0);
+    --muted-foreground: oklch(0.556 0 0);
+    --accent: oklch(0.97 0 0);
+    --accent-foreground: oklch(0.205 0 0);
+    --destructive: oklch(0.577 0.245 27.325);
+    --destructive-foreground: oklch(0.97 0.01 17);
+    --border: oklch(0.922 0 0);
+    --input: oklch(0.922 0 0);
+    --ring: oklch(0.708 0 0);
+    --chart-1: oklch(0.809 0.105 251.813);
+    --chart-2: oklch(0.623 0.214 259.815);
+    --chart-3: oklch(0.546 0.245 262.881);
+    --chart-4: oklch(0.488 0.243 264.376);
+    --chart-5: oklch(0.424 0.199 265.638);
+    --sidebar: oklch(0.985 0 0);
+    --sidebar-foreground: oklch(0% 0 0);
+    --sidebar-primary: oklch(0.205 0 0);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.97 0 0);
+    --sidebar-accent-foreground: oklch(0.205 0 0);
+    --sidebar-border: oklch(0.922 0 0);
+    --sidebar-ring: oklch(0.708 0 0);
+    --surface: oklch(0.98 0 0);
+    --surface-foreground: var(--foreground);
+    --code: var(--surface);
+    --code-foreground: var(--surface-foreground);
+    --code-highlight: oklch(0.96 0 0);
+    --code-number: oklch(0.56 0 0);
+    --selection: oklch(0% 0 0);
+    --selection-foreground: oklch(1 0 0);
+    /* 业务状态色（唯一来源）：成功 / 警告 / 提示 / 危险。业务页面只读这四个 token，不写 emerald/amber/sky/red。 */
+    --status-success: oklch(0.45 0.12 150);
+    --status-success-bg: oklch(0.96 0.03 150);
+    --status-success-border: oklch(0.85 0.07 150);
+    --status-warning: oklch(0.45 0.12 70);
+    --status-warning-bg: oklch(0.97 0.04 85);
+    --status-warning-border: oklch(0.85 0.09 80);
+    --status-info: oklch(0.45 0.12 240);
+    --status-info-bg: oklch(0.96 0.03 240);
+    --status-info-border: oklch(0.85 0.07 240);
+    --status-danger: oklch(0.45 0.16 25);
+    --status-danger-bg: oklch(0.97 0.03 25);
+    --status-danger-border: oklch(0.85 0.09 25);
+  }
+
+  .dark {
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.371 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --destructive-foreground: oklch(0.58 0.22 27);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.556 0 0);
+    --chart-1: oklch(0.809 0.105 251.813);
+    --chart-2: oklch(0.623 0.214 259.815);
+    --chart-3: oklch(0.546 0.245 262.881);
+    --chart-4: oklch(0.488 0.243 264.376);
+    --chart-5: oklch(0.424 0.199 265.638);
+    --sidebar: oklch(0.205 0 0);
+    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar-primary: oklch(0.488 0.243 264.376);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --sidebar-ring: oklch(0.439 0 0);
+    --surface: oklch(0.2 0 0);
+    --surface-foreground: oklch(0.708 0 0);
+    --code: var(--surface);
+    --code-foreground: var(--surface-foreground);
+    --code-highlight: oklch(0.27 0 0);
+    --code-number: oklch(0.72 0 0);
+    --selection: oklch(0.922 0 0);
+    --selection-foreground: oklch(0.205 0 0);
+    --status-success: oklch(0.78 0.12 150);
+    --status-success-bg: oklch(0.27 0.04 150);
+    --status-success-border: oklch(0.4 0.07 150);
+    --status-warning: oklch(0.82 0.12 80);
+    --status-warning-bg: oklch(0.28 0.05 80);
+    --status-warning-border: oklch(0.42 0.08 80);
+    --status-info: oklch(0.78 0.1 240);
+    --status-info-bg: oklch(0.27 0.04 240);
+    --status-info-border: oklch(0.4 0.06 240);
+    --status-danger: oklch(0.8 0.14 25);
+    --status-danger-bg: oklch(0.28 0.05 25);
+    --status-danger-border: oklch(0.42 0.08 25);
+  }
+
+  * {
+    border-color: var(--border);
+    outline-color: color-mix(in oklab, var(--ring) 50%, transparent);
+  }
+  ::selection {
+    background-color: var(--selection);
+    color: var(--selection-foreground);
+  }
+  html,
+  body {
+    height: 100%;
+  }
+  html {
+    overscroll-behavior-y: none;
+  }
+  body {
+    margin: 0;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1.6;
+    font-synthesis-weight: none;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  button,
+  input,
+  textarea,
+  select {
+    font-family: inherit;
+    font-size: inherit;
+    font-weight: inherit;
+  }
+  /* 中文压缩字重：Tailwind 的 700/800 统一收敛到 600 */
+  body .font-bold,
+  body .font-extrabold,
+  body .font-black,
+  body b,
+  body strong {
+    font-weight: 600;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  a:active,
+  button:active {
+    opacity: 1;
+  }
+  @media (max-width: 767px) {
+    a:active,
+    button:active {
+      opacity: 0.6;
+    }
+  }
+}
+
+/* 页签栏：白底，仅用更浅的分割线与顶栏区分层级 */
+.workspace-tabs {
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 45%, transparent);
+}
+
+/* 表格：表头与表体同列同 padding，首列与卡片标题左边界对齐 */
+.proto-data-table table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+}
+.proto-data-table thead th {
+  background: color-mix(in oklab, var(--muted) 50%, transparent);
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 10px 16px;
+  white-space: nowrap;
+}
+.proto-data-table thead th:first-child,
+.proto-data-table tbody td:first-child {
+  padding-left: 16px;
+}
+.proto-data-table tbody td {
+  border-top: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  padding: 12px 16px;
+  min-height: 44px;
+}
+
+/* 滚动条 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@keyframes proto-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.proto-page-enter {
+  animation: proto-fade-in 0.18s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .proto-page-enter {
+    animation: none;
+  }
+}

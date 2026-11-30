@@ -1,351 +1,191 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  App as AntdApp,
-  Avatar,
-  Breadcrumb,
-  Button,
-  Card,
-  Dropdown,
-  Layout,
-  Menu,
-  Result,
-  Space,
-  Tabs,
-  theme,
-} from 'antd';
-import { routes, groupIcons, moduleIcons } from './routes.jsx';
-import { confirmLeave, navigate, setLeaveChecker, useHashRoute } from './shared/useHashRoute.js';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import AppSidebar from './components/layout/app-sidebar.jsx';
+import AppHeader from './components/layout/app-header.jsx';
+import WorkspaceTabs from './components/layout/workspace-tabs.jsx';
 import { ROLES, canAccessRoute, canSeeMenu } from './shared/role.jsx';
+import { navigate, setLeaveChecker, useHashRoute } from './shared/useHashRoute.js';
+import { capTabs, createTab, loadTabs, saveTabs, tabKey } from './shared/tabs.js';
+import { RoleContext, ShellContext, WorkflowContext, useFeedback } from './shared/ui/index.jsx';
+import { RoleSetterContext } from './shared/role.jsx';
+import { ConfirmHost } from './shared/ui/business.jsx';
+import { Toaster } from './shared/ui/primitives/sonner.jsx';
+import { SidebarProvider, SidebarTrigger } from './shared/ui/primitives/sidebar.jsx';
+import Forbidden from './shared/Forbidden.jsx';
+import NotFound from './shared/NotFound.jsx';
 import projectConfig from './project.config.js';
-import workflows from './workflow.js';
-import { RoleContext, ShellContext, WorkflowContext } from './shared/ui';
-import { shell } from './theme/vben.js';
+import defaultRoutes from './routes.jsx';
+import { workflows } from './workflow.js';
 
-const { Header, Sider, Content } = Layout;
-
-const moduleList = [];
-routes.forEach((r) => {
-  if (r.menu && r.module && !moduleList.some((m) => m.key === r.module)) {
-    moduleList.push({ key: r.module, title: r.module, icon: moduleIcons[r.module] });
-  }
-});
-
-const HOME_ROUTE = routes.find((r) => r.path === '/' && r.menu);
-
-// 模块与分组收进侧栏一棵菜单（模块 → 分组 → 页面），顶栏不再承担模块切换
-function buildSidebarItems(role) {
-  const items = [];
-  routes
-    .filter((r) => r.menu && !r.module && canSeeMenu(role, r))
-    .forEach((r) => items.push({ key: r.path, label: r.title, icon: r.icon }));
-  moduleList.forEach((m) => {
-    const moduleRoutes = routes.filter((r) => r.menu && r.module === m.key && canSeeMenu(role, r));
-    if (moduleRoutes.length === 0) return;
-    const children = [];
-    moduleRoutes.forEach((r) => {
-      if (r.group) {
-        const groupKey = `${m.key}/${r.group}`;
-        let sub = children.find((item) => item.key === groupKey);
-        if (!sub) {
-          sub = { key: groupKey, label: r.group, icon: groupIcons[r.group], children: [] };
-          children.push(sub);
-        }
-        sub.children.push({ key: r.path, label: r.title, icon: r.icon });
-      } else {
-        children.push({ key: r.path, label: r.title, icon: r.icon });
-      }
-    });
-    items.push({ key: `module:${m.key}`, label: m.title, icon: moduleIcons[m.key], children });
-  });
-  return items;
-}
-
-export default function App() {
-  const { token } = theme.useToken();
-  const { modal } = AntdApp.useApp();
-  const { path, query } = useHashRoute(routes);
-  const [role, setRole] = useState(ROLES[0]);
-  const [tabs, setTabs] = useState(() =>
-    HOME_ROUTE ? [{ key: '/', title: HOME_ROUTE.title, pinned: Boolean(HOME_ROUTE.pinned) }] : [],
+export default function App({ routes = defaultRoutes }) {
+  const findRoute = useCallback(
+    (path) => routes.find((route) => route.path === path) || routes.find((route) => route.path === '*'),
+    [routes],
   );
-  const leaveMessageRef = useRef(null);
+  const findHomeRoute = useCallback(
+    (role) => {
+      const pinned = routes.find((route) => route.pinned && canSeeMenu(role, route));
+      if (pinned) return pinned;
+      return routes.find((route) => route.menu && route.path !== '*' && canSeeMenu(role, route)) || null;
+    },
+    [routes],
+  );
+  const { path, search } = useHashRoute();
+  const [role, setRole] = useState(ROLES[0]);
+  const [tabs, setTabs] = useState(() => loadTabs());
+  const [leaveMessage, setLeaveMessage] = useState(null);
+  const feedback = useFeedback();
 
-  const registerLeaveGuard = useCallback((getter) => {
-    leaveMessageRef.current = typeof getter === 'function' ? getter : null;
+  const homeRoute = findHomeRoute(role);
+  const homePath = homeRoute ? homeRoute.path : '/';
+  const matched = findRoute(path);
+  const accessible = matched && matched.path !== '*' && canAccessRoute(role, matched);
+  const activeRoute = accessible
+    ? matched
+    : matched?.path === '*'
+      ? matched
+      : matched
+        ? { path: matched.path, title: '无权访问', component: Forbidden, menu: false }
+        : { path: '*', title: '页面不存在', component: NotFound, menu: false };
+  const blockedRoute = Boolean(matched && matched.path !== '*' && !accessible);
+  const activeKey = tabKey(activeRoute.path);
+
+  // 未登记的根路径跳到首页
+  useEffect(() => {
+    if (path === '/' && homeRoute && homeRoute.path !== '/') navigate(homeRoute.path, { force: true });
+  }, [path, homeRoute]);
+
+  useEffect(() => saveTabs(tabs), [tabs]);
+
+  useEffect(() => {
+    setLeaveChecker(() =>
+      Promise.resolve(window.confirm(leaveMessage || '当前页面有未保存的修改，确定放弃并离开吗？')),
+    );
+  }, [leaveMessage]);
+
+  useEffect(() => {
+    const home = findHomeRoute(role);
+    setTabs((prev) => {
+      const next = prev.filter((tab) => {
+        const route = findRoute(tab.path);
+        return route && route.path !== '*' && canAccessRoute(role, route);
+      });
+      if (home && !next.some((tab) => tab.key === home.path)) next.unshift(createTab(home));
+      if (!blockedRoute && activeRoute && activeRoute.path !== '*' && !next.some((tab) => tab.key === activeKey)) {
+        next.push(createTab(activeRoute, search));
+      } else if (!blockedRoute && activeRoute && activeRoute.path !== '*') {
+        const existing = next.find((tab) => tab.key === activeKey);
+        if (existing && existing.search !== (search || '')) existing.search = search || '';
+      }
+      const capped = capTabs(next, activeKey);
+      const unchanged = capped.length === prev.length && capped.every((tab, index) => tab.key === prev[index].key);
+      return unchanged ? prev : capped;
+    });
+  }, [activeKey, activeRoute, blockedRoute, role, search, findRoute, findHomeRoute]);
+
+  useEffect(() => {
+    document.title = projectConfig.name;
   }, []);
 
-  const confirmDiscard = useCallback(() => {
-    if (typeof leaveMessageRef.current !== 'function') return Promise.resolve(true);
-    const msg = leaveMessageRef.current();
-    if (!msg) return Promise.resolve(true);
-    return new Promise((resolve) => {
-      modal.confirm({
-        title: '确认离开当前页面？',
-        content: typeof msg === 'string' ? msg : '当前页面有未保存的修改，确定放弃并离开吗？',
-        okText: '放弃并离开',
-        cancelText: '继续编辑',
-        okButtonProps: { danger: true },
-        onOk: () => resolve(true),
-        onCancel: () => resolve(false),
-      });
-    });
-  }, [modal]);
+  const handleNavigate = useCallback((nextPath) => navigate(nextPath, { force: true }), []);
 
-  useEffect(() => {
-    setLeaveChecker(confirmDiscard);
-    return () => setLeaveChecker(null);
-  }, [confirmDiscard]);
-
-  const visibleModules = useMemo(
-    () => moduleList.filter((m) => routes.some((r) => r.menu && r.module === m.key && canAccessRoute(role, r))),
-    [role],
-  );
-
-  const firstAccessibleRoute = useMemo(
-    () =>
-      routes.find((r) => r.menu && canAccessRoute(role, r)) ||
-      routes.find((r) => r.path !== '*' && canAccessRoute(role, r)) ||
-      null,
-    [role],
-  );
-  const homePath = firstAccessibleRoute ? firstAccessibleRoute.path : '/';
-
-  const activeRoute = useMemo(
-    () => routes.find((r) => r.path === path) || routes.find((r) => r.path === '*'),
-    [path],
-  );
-
-  const isPrimaryPage = Boolean(activeRoute && activeRoute.menu);
-  const isForbidden = Boolean(activeRoute && activeRoute.path !== '*' && !canAccessRoute(role, activeRoute));
-
-  useEffect(() => {
-    if (path === '/' && !HOME_ROUTE && firstAccessibleRoute && firstAccessibleRoute.path !== '/') {
-      navigate(firstAccessibleRoute.path, { force: true });
-    }
-  }, [path, firstAccessibleRoute]);
-
-  useEffect(() => {
-    if (
-      activeRoute &&
-      activeRoute.path !== '*' &&
-      activeRoute.menu &&
-      canAccessRoute(role, activeRoute)
-    ) {
+  const handleCloseTab = useCallback(
+    (tab) => {
       setTabs((prev) => {
-        if (prev.some((t) => t.key === path)) return prev;
-        return [...prev, { key: path, title: activeRoute.title, pinned: Boolean(activeRoute.pinned) }];
+        const index = prev.findIndex((item) => item.key === tab.key);
+        const next = prev.filter((item) => item.key !== tab.key);
+        if (tab.key === activeKey) {
+          const fallback = next[index] || next[index - 1] || next[0];
+          if (fallback) navigate(fallback.path, { force: true });
+        }
+        return next;
       });
-    }
-  }, [path, activeRoute, role]);
-
-  const sidebarItems = useMemo(() => buildSidebarItems(role), [role]);
-
-  // 当前路由所在的模块与分组保持展开；首页等无模块页面默认展开第一个可见模块
-  const routeOpenKeys = useMemo(() => {
-    const keys = [];
-    if (activeRoute?.module) {
-      keys.push(`module:${activeRoute.module}`);
-      if (activeRoute.group) keys.push(`${activeRoute.module}/${activeRoute.group}`);
-    } else if (visibleModules[0]) {
-      keys.push(`module:${visibleModules[0].key}`);
-    }
-    return keys;
-  }, [activeRoute, visibleModules]);
-
-  const [openKeys, setOpenKeys] = useState(routeOpenKeys);
-  useEffect(() => {
-    setOpenKeys((prev) => [...new Set([...prev, ...routeOpenKeys])]);
-  }, [routeOpenKeys]);
-
-  const breadcrumbItems = useMemo(() => {
-    const items = [];
-    if (activeRoute?.module) items.push({ title: activeRoute.module });
-    if (activeRoute?.group) items.push({ title: activeRoute.group });
-    if (activeRoute) items.push({ title: activeRoute.title });
-    return items;
-  }, [activeRoute]);
-
-  const closeTab = async (key) => {
-    const target = tabs.find((t) => t.key === key);
-    if (target?.pinned || tabs.length <= 1) return;
-    if (key === path) {
-      const ok = await confirmLeave();
-      if (!ok) return;
-    }
-    const idx = tabs.findIndex((t) => t.key === key);
-    const next = tabs.filter((t) => t.key !== key);
-    setTabs(next);
-    if (key === path && next.length) {
-      const neighbor = next[Math.max(0, idx - 1)];
-      navigate(neighbor.key, { force: true });
-    }
-  };
-
-  const Page = activeRoute.component;
-
-  const roleMenu = {
-    items: ROLES.map((r) => ({ key: r.key, label: r.name })),
-    selectedKeys: [role.key],
-    onClick: async ({ key }) => {
-      const found = ROLES.find((r) => r.key === key);
-      if (!found || found.key === role.key) return;
-      const nextAllowed = tabs.filter((t) => {
-        const r = routes.find((item) => item.path === t.key);
-        return r && canAccessRoute(found, r);
-      });
-      const currentAllowed = activeRoute && activeRoute.path !== '*' && canAccessRoute(found, activeRoute);
-      const fallbackRoute =
-        routes.find((r) => r.menu && canAccessRoute(found, r)) ||
-        routes.find((r) => r.path !== '*' && canAccessRoute(found, r));
-      if (!currentAllowed) {
-        const ok = await confirmLeave();
-        if (!ok) return;
-      }
-      setRole(found);
-      if (nextAllowed.length > 0) {
-        setTabs(nextAllowed);
-      } else if (fallbackRoute) {
-        setTabs([{ key: fallbackRoute.path, title: fallbackRoute.title, pinned: Boolean(fallbackRoute.pinned) }]);
-      } else {
-        setTabs([]);
-      }
-      if (!currentAllowed) {
-        const targetPath = nextAllowed[nextAllowed.length - 1]?.key || fallbackRoute?.path;
-        if (targetPath) navigate(targetPath, { force: true });
-      }
     },
-  };
+    [activeKey],
+  );
 
-  const shellContextValue = useMemo(
+  const shellValue = useMemo(
     () => ({
-      isPrimaryPage,
+      isPrimaryPage: Boolean(activeRoute?.menu),
       route: activeRoute,
       projectConfig,
-      navigate,
+      navigate: handleNavigate,
       homePath,
-      registerLeaveGuard,
+      registerLeaveGuard: (fn) => setLeaveMessage(fn ? fn() : null),
+      setRole,
     }),
-    [isPrimaryPage, activeRoute, homePath, registerLeaveGuard],
+    [activeRoute, homePath, handleNavigate],
   );
 
   return (
     <RoleContext.Provider value={role}>
-      <WorkflowContext.Provider value={workflows}>
-        <ShellContext.Provider value={shellContextValue}>
-          <Layout style={{ minHeight: '100vh', background: token.colorBgLayout }}>
-            <Sider
-              theme="light"
-              width={shell.sidebar}
-              className="app-sider"
-              data-token-styled="true"
-              style={{
-                position: 'fixed',
-                top: 0,
-                left: 0,
-                bottom: 0,
-                overflowY: 'auto',
-                background: token.colorBgContainer,
-                borderRight: `1px solid ${token.colorBorderSecondary}`,
-                zIndex: 100,
-              }}
-            >
-              <div className="brand" data-token-styled="true" style={{ borderBottom: `1px solid ${token.colorBorderSecondary}` }}>
-                <img src="./public/logo.png" alt="logo" className="brand-logo" />
-                <span>{projectConfig.name}</span>
+      <RoleSetterContext.Provider value={setRole}>
+        <WorkflowContext.Provider value={workflows}>
+          <ShellContext.Provider value={shellValue}>
+            <SidebarProvider>
+              <AppSidebar role={role} activePath={path} onNavigate={handleNavigate} projectConfig={projectConfig} />
+              <div className="flex min-h-screen min-w-0 flex-1 flex-col">
+                <AppHeader
+                  role={role}
+                  setRole={setRole}
+                  activePath={path}
+                  onNavigate={handleNavigate}
+                  sidebarTrigger={<SidebarTrigger className="md:size-8" />}
+                />
+                <WorkspaceTabs
+                  tabs={tabs}
+                  activeKey={activeKey}
+                  onSelect={(tab) => navigate(tab.search ? `${tab.path}?${tab.search}` : tab.path, { force: true })}
+                  onClose={handleCloseTab}
+                />
+                <main className="min-w-0 flex-1 px-4 pb-10 pt-4 md:px-6 md:pt-6">
+                  {activeRoute.path === '*' ? (
+                    <div className="proto-page-enter" data-page={activeRoute.title} data-primary="false">
+                      <NotFound />
+                    </div>
+                  ) : null}
+                  {blockedRoute ? (
+                    <div className="proto-page-enter" data-page="无权访问" data-primary="false">
+                      <Forbidden />
+                    </div>
+                  ) : null}
+                  {tabs.map((tab) => {
+                    const route = findRoute(tab.path);
+                    const Page = route?.component;
+                    if (!Page) return null;
+                    const active = tab.key === activeKey;
+                    return (
+                      <div
+                        key={tab.key}
+                        hidden={!active}
+                        className="proto-page-enter"
+                        {...(active && !blockedRoute
+                          ? { 'data-page': tab.title, 'data-primary': route.menu ? 'true' : 'false' }
+                          : { 'data-page-inactive': tab.title })}
+                      >
+                        {active ? (
+                          <Page search={tab.search} />
+                        ) : (
+                          <PageLazyMount Page={Page} search={tab.search} />
+                        )}
+                      </div>
+                    );
+                  })}
+                  {tabs.length === 0 ? <div className="p-10 text-center text-[13px] text-muted-foreground">正在加载工作台…</div> : null}
+                </main>
               </div>
-              <Menu
-                className="app-menu"
-                mode="inline"
-                inlineIndent={16}
-                selectedKeys={[path]}
-                openKeys={openKeys}
-                onOpenChange={setOpenKeys}
-                items={sidebarItems}
-                onClick={({ key }) => {
-                  if (key.startsWith('module:') || key.includes('/')) return;
-                  navigate(key);
-                }}
-                style={{ borderInlineEnd: 'none', background: 'transparent' }}
-              />
-            </Sider>
-            <Header
-              className="app-header"
-              data-token-styled="true"
-              style={{
-                position: 'fixed',
-                right: 0,
-                zIndex: 90,
-                background: token.colorBgContainer,
-                color: token.colorText,
-                borderBottom: `1px solid ${token.colorBorderSecondary}`,
-              }}
-            >
-              <div className="header-crumb">
-                <Breadcrumb items={breadcrumbItems} />
-              </div>
-              <Dropdown menu={roleMenu} trigger={['click']}>
-                <Space className="user-info" style={{ cursor: 'pointer' }}>
-                  <Avatar size="small" data-token-styled="true" style={{ background: token.colorPrimary }}>
-                    {role.name.charAt(0)}
-                  </Avatar>
-                  <span>{role.name}</span>
-                </Space>
-              </Dropdown>
-            </Header>
-            <div
-              className="page-tabs-bar"
-              data-token-styled="true"
-              style={{
-                position: 'fixed',
-                right: 0,
-                zIndex: 80,
-                background: token.colorBgContainer,
-                borderBottom: `1px solid ${token.colorBorderSecondary}`,
-              }}
-            >
-              <Tabs
-                type="editable-card"
-                hideAdd
-                size="small"
-                activeKey={path}
-                onChange={navigate}
-                onEdit={(key, action) => {
-                  if (action === 'remove') closeTab(key);
-                }}
-                items={tabs.map((t) => ({
-                  key: t.key,
-                  label: t.title,
-                  closable: !t.pinned && tabs.length > 1,
-                }))}
-              />
-            </div>
-            <Content className="content-wrap" data-token-styled="true" style={{ background: token.colorBgLayout }}>
-              <div
-                className="page-content"
-                data-page={activeRoute.title}
-                data-primary={isPrimaryPage ? 'true' : 'false'}
-              >
-                {isForbidden ? (
-                  <Card>
-                    <Result
-                      status="403"
-                      title="无权限访问"
-                      subTitle={`当前角色「${role.name}」无权访问「${activeRoute.title}」。`}
-                      extra={
-                        <Button type="primary" data-ignore-anchor="true" onClick={() => navigate(homePath)}>
-                          返回首页
-                        </Button>
-                      }
-                    />
-                  </Card>
-                ) : (
-                  <Page query={query} {...(activeRoute.placeholder ? { placeholder: activeRoute.placeholder } : {})} />
-                )}
-              </div>
-            </Content>
-          </Layout>
-        </ShellContext.Provider>
-      </WorkflowContext.Provider>
+            </SidebarProvider>
+            <ConfirmHost />
+            <Toaster position="top-center" richColors closeButton />
+          </ShellContext.Provider>
+        </WorkflowContext.Provider>
+      </RoleSetterContext.Provider>
     </RoleContext.Provider>
   );
+}
+
+function PageLazyMount({ Page, search, ...rest }) {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  if (!mounted) return null;
+  return <Page search={search} {...rest} />;
 }

@@ -145,7 +145,7 @@
 
   function isElementVisible(el) {
     if (!el || !el.isConnected) return false;
-    if (el.closest(".ant-table-measure-row")) return false;
+    if (el.closest("[data-page][hidden]")) return false;
     var style = window.getComputedStyle(el);
     if (style.display === "none" || style.visibility === "hidden") return false;
     var rect = el.getBoundingClientRect();
@@ -158,7 +158,7 @@
     if (rect.bottom <= 4 || rect.top >= vh - 4 || rect.right <= 4 || rect.left >= vw - 4) {
       return false;
     }
-    var clipParent = el.closest(".ant-table-content, .ant-table-header, .ant-table-body, .ant-modal-body, .ant-drawer-body");
+    var clipParent = el.closest(".proto-data-table, [role=dialog]");
     if (clipParent) {
       var cRect = clipParent.getBoundingClientRect();
       if (
@@ -175,13 +175,13 @@
 
   function overlayRoots() {
     var wraps = Array.prototype.slice.call(
-      document.querySelectorAll(".ant-modal-wrap, .ant-drawer-content-wrapper")
+      document.querySelectorAll("[role=dialog]:not([hidden]), [data-slot=dialog-content]")
     );
     var vw = window.innerWidth;
     var vh = window.innerHeight;
     return wraps.filter(function (wrap) {
       if (!isElementVisible(wrap)) return false;
-      var drawer = wrap.closest(".ant-drawer");
+      var drawer = wrap.closest("[role=dialog]");
       if (drawer && window.getComputedStyle(drawer).display === "none") return false;
       var rect = wrap.getBoundingClientRect();
       return rect.right > 0 && rect.left < vw && rect.bottom > 0 && rect.top < vh;
@@ -190,59 +190,34 @@
 
   function cleanCardTitle(titleEl) {
     if (!titleEl) return "";
-    var clone = titleEl.cloneNode(true);
-    clone.querySelectorAll(".ant-badge, .ant-scroll-number").forEach(function (n) {
-      n.remove();
-    });
-    return clone.textContent.trim();
+    return titleEl.textContent.trim();
+  }
+
+  function markScopeOf(el) {
+    return el && el.getAttribute ? (el.getAttribute("data-mark-scope") || "").trim() : "";
   }
 
   function matchesContainerTitle(box, blockName) {
     if (!isElementVisible(box)) return false;
-    var isFilterBlock =
-      QUERY_BLOCK_ALIASES.has(blockName) ||
-      blockName.indexOf("筛选") !== -1 ||
-      blockName.indexOf("查询") !== -1;
-    if (
-      (box.classList.contains("proto-query-card") || box.classList.contains("proto-toolbar")) &&
-      isFilterBlock
-    ) {
-      return true;
-    }
-    if (box.classList.contains("ant-modal")) {
-      var modalTitle = box.querySelector(".ant-modal-title");
-      if (modalTitle && modalTitle.textContent.trim() === blockName) return true;
-    }
-    if (box.classList.contains("ant-drawer") || box.classList.contains("ant-drawer-content-wrapper")) {
-      var drawerTitle = box.querySelector(".ant-drawer-title");
-      if (drawerTitle && drawerTitle.textContent.trim() === blockName) return true;
-    }
-    if (box.classList.contains("ant-card")) {
-      var headTitle = box.querySelector(":scope > .ant-card-head .ant-card-head-title");
-      var descTitle = box.querySelector(":scope > .ant-card-body .ant-descriptions-title");
-      if (headTitle && cleanCardTitle(headTitle) === blockName) return true;
-      if (descTitle && descTitle.textContent.trim() === blockName) return true;
-    }
-    return false;
+    return markScopeOf(box) === blockName;
   }
-
   function narrowScopes(scopes, blockName) {
     if (!blockName) return scopes;
     var matched = [];
     for (var i = 0; i < scopes.length; i++) {
       var scope = scopes[i];
-      if (scope.classList && scope.classList.contains("ant-drawer-content-wrapper")) {
+      if (scope.classList && scope.getAttribute("role") === "dialog") {
         if (matchesContainerTitle(scope, blockName)) {
           matched.push(scope);
           continue;
         }
       }
       var candidates = Array.prototype.slice.call(
-        scope.querySelectorAll(".ant-modal, .ant-drawer, .ant-card, .proto-query-card, .proto-toolbar")
+        scope.querySelectorAll("[data-mark-scope]")
       );
       if (
         scope.matches &&
-        scope.matches(".ant-modal, .ant-drawer, .ant-card, .proto-query-card, .proto-toolbar")
+        scope.matches("[data-mark-scope]")
       ) {
         candidates.unshift(scope);
       }
@@ -278,15 +253,15 @@
     if (entry.anchor === "field") {
       return (
         findByAttr(targetScopes, "th [data-field]", "data-field", label) ||
-        findByAttr(targetScopes, ".ant-descriptions-item-label [data-field]", "data-field", label) ||
-        findByAttr(targetScopes, ".ant-descriptions-item-content [data-field]", "data-field", label) ||
+        findByAttr(targetScopes, "dt [data-field], dd [data-field]", "data-field", label) ||
+        findByAttr(targetScopes, "td [data-field]", "data-field", label) ||
         findByAttr(
           targetScopes,
           "[data-field]:not(.proto-field-control)",
           "data-field",
           label,
           function (el) {
-            return !el.closest("td, .ant-form-item-label");
+            return !el.closest("td");
           }
         )
       );
@@ -296,7 +271,7 @@
         findByAttr(targetScopes, ".proto-field-control[data-field]", "data-field", label) ||
         findByAttr(
           targetScopes,
-          ".ant-form-item-label [data-field]",
+          "label [data-field]",
           "data-field",
           label,
           function (el) {

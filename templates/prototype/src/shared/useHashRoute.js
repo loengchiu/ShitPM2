@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 let leaveChecker = null;
 
@@ -7,9 +7,7 @@ export function setLeaveChecker(fn) {
 }
 
 export function confirmLeave() {
-  if (typeof leaveChecker === 'function') {
-    return Promise.resolve(leaveChecker());
-  }
+  if (typeof leaveChecker === 'function') return Promise.resolve(leaveChecker());
   return Promise.resolve(true);
 }
 
@@ -21,23 +19,14 @@ function readLocation() {
   return { hash, path: path || '/', search };
 }
 
-export function useHashRoute(routes) {
+export function useHashRoute() {
   const [location, setLocation] = useState(readLocation);
   useEffect(() => {
     const onHashChange = () => setLocation(readLocation());
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
-  const { path, search } = location;
-  const query = useMemo(() => new URLSearchParams(search), [search]);
-  const route =
-    routes.find((item) => item.path === path) ||
-    routes.find((item) => item.path === '*') || {
-      path,
-      title: '页面不存在',
-      component: null,
-    };
-  return { path, query, route };
+  return location;
 }
 
 export function navigate(path, options) {

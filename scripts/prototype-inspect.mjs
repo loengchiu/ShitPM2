@@ -243,7 +243,9 @@ async function extractAppMetadata(page) {
     }
 
     const [routesResp, roleResp] = await Promise.all([
-      fetch('./src/routes.jsx', { cache: 'no-store' }),
+      fetch('./src/routes.jsx', { cache: 'no-store' }).then((resp) =>
+        resp.ok ? resp : fetch('./src/routes.js', { cache: 'no-store' }),
+      ),
       fetch('./src/shared/role.jsx', { cache: 'no-store' }),
     ]);
     const routesText = routesResp.ok ? await routesResp.text() : '';
@@ -256,7 +258,7 @@ async function extractAppMetadata(page) {
 
 async function waitForRouteSettle(page, timeoutMs = 15000) {
   await page.waitForFunction(
-    () => Boolean(document.querySelector('#root [data-page], #root .ant-result')),
+    () => Boolean(document.querySelector('#root [data-page], #root [data-result]')),
     null,
     { timeout: timeoutMs },
   );
@@ -265,34 +267,37 @@ async function waitForRouteSettle(page, timeoutMs = 15000) {
 
 async function navigateHash(page, fullPath) {
   const targetHash = '#' + (fullPath.startsWith('/') ? fullPath : '/' + fullPath);
+  console.error('[debug] navigate', targetHash);
   await page.evaluate((nextHash) => {
     if (window.location.hash !== nextHash) {
       window.location.hash = nextHash;
     }
   }, targetHash);
+  console.error('[debug] hash now', await page.evaluate(() => location.hash));
   await waitForRouteSettle(page);
 }
 
 async function ensureNoOpenDialog(page) {
-  const overlay = page.locator('.ant-modal-wrap:visible, .ant-drawer-open');
+  const overlay = page.locator('[role=dialog]:visible, [role=alertdialog]:visible');
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if ((await overlay.count()) === 0) return;
     const closeSelectors = [
-      '.ant-modal-wrap:visible .ant-modal-close',
-      '.ant-drawer-open .ant-drawer-close',
-      '.ant-modal-wrap:visible .ant-modal-footer button:has-text("取消")',
-      '.ant-modal-wrap:visible .ant-modal-footer button:has-text("关闭")',
-      '.ant-drawer-open .ant-drawer-footer button:has-text("取消")',
-      '.ant-drawer-open .ant-drawer-footer button:has-text("关闭")',
-      '.ant-modal-wrap:visible .ant-modal-confirm-btns button:first-child',
-      '.ant-modal-wrap:visible .ant-modal-footer button:first-child',
+      '[data-slot=dialog-close]',
+      'button:has-text("取消")',
+      'button:has-text("关闭")',
+      'button:first-child',
     ];
-    for (const selector of closeSelectors) {
-      const btn = page.locator(selector).first();
-      if ((await btn.count()) > 0 && (await btn.isVisible())) {
-        await btn.click().catch(() => {});
-        break;
+    let clicked = false;
+    for (const scope of ['[role=dialog]:visible', '[role=alertdialog]:visible']) {
+      for (const selector of closeSelectors) {
+        const btn = page.locator(`${scope} ${selector}`).first();
+        if ((await btn.count()) > 0 && (await btn.isVisible())) {
+          await btn.click().catch(() => {});
+          clicked = true;
+          break;
+        }
       }
+      if (clicked) break;
     }
     await page.keyboard.press('Escape').catch(() => {});
     await overlay.first().waitFor({ state: 'hidden', timeout: 2000 }).catch(() => {});
@@ -302,17 +307,18 @@ async function ensureNoOpenDialog(page) {
 
 async function switchRoleUi(page, roleName) {
   await ensureNoOpenDialog(page);
-  const current = await page.locator('.app-header .user-info').innerText();
+  const trigger = page.locator('[data-role-switch]').first();
+  const current = (await trigger.textContent()) || '';
   if (current.trim().endsWith(roleName) || current.trim() === roleName) {
     return true;
   }
-  await page.locator('.app-header .user-info').click();
-  const menuItem = page.locator('.ant-dropdown:visible .ant-dropdown-menu-item').filter({ hasText: roleName }).first();
+  await trigger.click();
+  const menuItem = page.locator('[data-role-option]').filter({ hasText: roleName }).first();
   await menuItem.waitFor({ state: 'visible', timeout: 5000 });
   await menuItem.click();
   await page.waitForFunction(
     (expected) => {
-      const el = document.querySelector('.app-header .user-info');
+      const el = document.querySelector('[data-role-switch]');
       return Boolean(el && el.textContent && el.textContent.includes(expected));
     },
     roleName,
@@ -325,22 +331,26 @@ async function switchRoleUi(page, roleName) {
 async function auditCurrentPage(page) {
   return page.evaluate(() => {
     const devcheckWarnings =
-      typeof window.__PROTO_DEVCHECK_RUN__ === 'function' ? window.__PROTO_DEVCHECK_RUN__() : [];
-    const pageRoot = document.querySelector('[data-page]');
-    const resultEl = document.querySelector('.ant-result');
+      typeof window.__PROTO_DEVCHECK_RUN__ === 'function'
+        ? window.__PROTO_DEVCHECK_RUN__()
+        : typeof window.__PROTO_DEVCHECK__?.runCheck === 'function'
+          ? window.__PROTO_DEVCHECK__.runCheck().map((item) => item.message || String(item))
+          : [];
+    const pageRoot = document.querySelector('[data-page]:not([hidden])');
+    const resultEl = document.querySelector('[data-result]');
     const is403 = Boolean(
-      document.querySelector('.ant-result-403') ||
+      document.querySelector('[data-result="403"]') ||
         (resultEl && /403|无权访问/.test(resultEl.textContent || '')),
     );
     const is404 = Boolean(
-      document.querySelector('.ant-result-404') ||
+      document.querySelector('[data-result="404"]') ||
         (resultEl && /404|页面不存在|未找到/.test(resultEl.textContent || '')),
     );
     const pageName = pageRoot ? pageRoot.getAttribute('data-page') || '' : '';
     const isPrimary = pageRoot ? pageRoot.getAttribute('data-primary') === 'true' : false;
     const titleText = (document.title || '').trim();
     const brandText = (
-      document.querySelector('.app-layout .brand span, .ant-layout-sider .brand span, .app-header .brand span')
+      document.querySelector('.brand')
         ?.textContent || ''
     ).trim();
 
@@ -371,7 +381,7 @@ async function auditCurrentPage(page) {
 
     const isVisible = (el) => {
       if (!el || el.nodeType !== 1) return false;
-      if (el.closest('[data-devcheck-ignore="true"], .ant-tabs-tabpane-hidden')) return false;
+      if (el.closest('[data-devcheck-ignore="true"], [data-page-inactive], [hidden]')) return false;
       const style = window.getComputedStyle(el);
       if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
       const rect = el.getBoundingClientRect();
@@ -395,7 +405,7 @@ async function auditCurrentPage(page) {
       const footer = pageRoot.querySelector('.page-footer');
       if (footer && isVisible(footer)) {
         const footerRect = footer.getBoundingClientRect();
-        const contentSiblings = [...pageRoot.children].filter(
+        const contentSiblings = [...(footer.parentElement?.children || [])].filter(
           (child) => child !== footer && !child.classList.contains('page-action-bar') && isVisible(child),
         );
         for (const sibling of contentSiblings) {
@@ -445,8 +455,16 @@ async function auditCurrentPage(page) {
       }
 
       // 5. 按钮文字意外换行（默认尺寸按钮高度超过 40px）
-      for (const btn of pageRoot.querySelectorAll('.ant-btn')) {
-        if (!isVisible(btn) || btn.classList.contains('ant-btn-lg') || btn.classList.contains('ant-btn-icon-only')) {
+      for (const btn of pageRoot.querySelectorAll('button')) {
+        if (
+          !isVisible(btn) ||
+          btn.getAttribute('role') === 'tab' ||
+          btn.getAttribute('role') === 'combobox' ||
+          btn.getAttribute('role') === 'switch' ||
+          btn.getAttribute('role') === 'radio' ||
+          btn.getAttribute('role') === 'checkbox' ||
+          btn.closest('thead, [data-no-wrap-check]')
+        ) {
           continue;
         }
         const btnRect = btn.getBoundingClientRect();
@@ -478,15 +496,51 @@ async function auditCurrentPage(page) {
       }
     }
 
-    const visibleMenuTitles = [...document.querySelectorAll('.ant-layout-sider .ant-menu-item')]
+    const visibleMenuTitles = [...document.querySelectorAll('aside nav button')]
       .filter((item) => isVisible(item))
       .map((item) => (item.textContent || '').trim())
       .filter(Boolean);
 
-    const visibleGroupTitles = [...document.querySelectorAll('.ant-layout-sider .ant-menu-submenu-title')]
+    const visibleGroupTitles = [...document.querySelectorAll('[data-nav-group]')]
       .filter((item) => isVisible(item))
       .map((item) => (item.textContent || '').trim())
       .filter(Boolean);
+
+    const alphaOf = (color) => {
+      if (!color) return null;
+      const rgba = color.match(/rgba?\(([^)]+)\)/);
+      if (rgba) {
+        const parts = rgba[1].split(',').map((item) => item.trim());
+        return parts.length === 4 ? Number(parts[3]) : 1;
+      }
+      // oklch/oklab 等现代颜色语法：alpha 写在 ` / <数值>` 位置
+      const modernAlpha = color.match(/\/\s*([\d.]+)(%?)\s*\)\s*$/);
+      if (modernAlpha) {
+        const value = Number(modernAlpha[1]);
+        return modernAlpha[2] === '%' ? value / 100 : value;
+      }
+      return color.includes('(') ? 1 : null;
+    };
+    const header = document.querySelector('.app-shell-header');
+    const tabbar = document.querySelector('.workspace-tabs');
+    const activeTab = tabbar?.querySelector('.border-foreground') || null;
+    const table = pageRoot?.querySelector('.proto-data-table table') || null;
+    const firstBodyCell = table?.querySelector('tbody tr td') || null;
+    const headCell = table?.querySelector('thead th') || null;
+    // 卡片标题左边界以卡片容器左边界为准（标题文字在卡片 16px 内边距内，与首列文字同起点）
+    const cardTitle = pageRoot?.querySelector('.proto-section-card, [data-mark-scope]') || null;
+    const round2 = (value) => (value === null || value === undefined ? null : Math.round(value * 100) / 100);
+    const leftOf = (node) => (node ? Math.round(node.getBoundingClientRect().left * 10) / 10 : null);
+    const visual = {
+      headerBorderAlpha:
+        header !== null ? round2(alphaOf(getComputedStyle(header).borderBottomColor)) : null,
+      tabbarBorderAlpha:
+        tabbar !== null ? round2(alphaOf(getComputedStyle(tabbar).borderBottomColor)) : null,
+      activeTabBorderWidth: activeTab ? Math.round(parseFloat(getComputedStyle(activeTab).borderBottomWidth)) : null,
+      tableFirstCellLeft: leftOf(firstBodyCell),
+      cardTitleLeft: leftOf(cardTitle),
+      tableHeadFirstCellLeft: leftOf(headCell),
+    };
 
     return {
       pageName,
@@ -500,6 +554,7 @@ async function auditCurrentPage(page) {
       layoutIssues,
       visibleMenuTitles,
       visibleGroupTitles,
+      visual,
     };
   });
 }
@@ -508,7 +563,7 @@ async function auditOpenModal(page) {
   return page.evaluate(() => {
     const modal = [
       ...document.querySelectorAll(
-        '.ant-modal-wrap .ant-modal-container, .ant-modal-wrap .ant-modal-content, .ant-drawer-open .ant-drawer-section, .ant-drawer-open .ant-drawer-content',
+        '[role=dialog] [data-slot=dialog-content], [role=dialog][data-slot=dialog-content], [role=alertdialog] [data-slot=alert-dialog-content]',
       ),
     ].find(
       (node) => {
@@ -535,7 +590,7 @@ async function auditOpenModal(page) {
     const devcheckWarnings =
       typeof window.__PROTO_DEVCHECK_RUN__ === 'function' ? window.__PROTO_DEVCHECK_RUN__() : [];
     const layoutIssues = [];
-    const body = modal.querySelector('.ant-modal-body, .ant-drawer-body');
+    const body = modal;
     if (body) {
       const bodyOverflowX = window.getComputedStyle(body).overflowX;
       const hasRealBodyScroll =
@@ -550,7 +605,7 @@ async function auditOpenModal(page) {
           detail: `弹层内容横向溢出（modalScroll=${modal.scrollWidth}/${modal.clientWidth}, bodyScroll=${body.scrollWidth}/${body.clientWidth}）`,
         });
       }
-      for (const card of body.querySelectorAll('.ant-card')) {
+      for (const card of body.querySelectorAll('[data-mark-scope]')) {
         const style = window.getComputedStyle(card);
         const hasBorder = style.borderTopStyle !== 'none' && parseFloat(style.borderTopWidth || '0') > 0;
         if (hasBorder) {
@@ -561,7 +616,7 @@ async function auditOpenModal(page) {
           break;
         }
       }
-      for (const th of body.querySelectorAll('.ant-table-thead th:not(.ant-table-selection-column)')) {
+      for (const th of body.querySelectorAll('thead th')) {
         if (th.colSpan > 1) continue;
         const rect = th.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) continue;
@@ -573,7 +628,7 @@ async function auditOpenModal(page) {
         }
       }
     }
-    const footer = modal.querySelector('.ant-modal-footer, .ant-drawer-footer');
+    const footer = modal.querySelector('[data-slot=dialog-footer]');
     if (footer) {
       const buttons = [...footer.querySelectorAll('button')].filter((btn) => {
         const rect = btn.getBoundingClientRect();
@@ -589,7 +644,7 @@ async function auditOpenModal(page) {
         }
       }
     }
-    const title = (modal.querySelector('.ant-modal-title, .ant-drawer-title')?.textContent || '').trim();
+    const title = (modal.querySelector('[data-slot=dialog-title]')?.textContent || '').trim();
     return { title, devcheckWarnings, layoutIssues };
   });
 }
@@ -767,6 +822,7 @@ async function inspectPrototype(args) {
         const routeItem = candidateRoutes[routeIdx];
         const routeContext = `${roleItem.name} -> ${routeItem.fullPath}`;
         currentContext = routeContext;
+        console.error('[debug] route', roleItem.name, routeItem.fullPath, 'current=', await page.evaluate(() => location.hash));
         await navigateHash(page, routeItem.fullPath);
         const audit = await auditCurrentPage(page);
         const expectedAllowed = !routeItem.roles || routeItem.roles.includes(roleItem.key);
@@ -829,6 +885,7 @@ async function inspectPrototype(args) {
             is_primary: audit.isPrimary,
             is_404: audit.is404,
             anchors: audit.anchors,
+            visual: audit.visual,
             modals_probed: [],
             ...(keyShotPath ? { screenshot: keyShotPath } : {}),
           });
@@ -839,7 +896,7 @@ async function inspectPrototype(args) {
         if (args.discoverDetails && routeItem.menu) {
           const beforeDetailHash = await page.evaluate(() => window.location.hash);
           const firstRowViewBtn = page
-            .locator('.ant-table-tbody tr:not(.ant-table-measure-row) .proto-row-actions button:not([disabled])')
+            .locator('.proto-data-table tbody tr .proto-row-actions button:not([disabled])')
             .filter({ hasText: /^(?:查看|详情)$/ })
             .first();
           if ((await firstRowViewBtn.count()) > 0 && (await firstRowViewBtn.isVisible())) {
@@ -872,13 +929,13 @@ async function inspectPrototype(args) {
         // 安全弹窗/抽屉探测（每个可访问路由执行一次）
         if (args.probeModals && !audit.is404) {
           const candidateOps = await page.evaluate(() => {
-            const pageRoot = document.querySelector('[data-page]');
+            const pageRoot = document.querySelector('[data-page]:not([hidden])');
             if (!pageRoot) return [];
             const ops = [];
             const seen = new Set();
             for (const btn of pageRoot.querySelectorAll('button[data-operation]')) {
-              if (btn.disabled || btn.classList.contains('ant-btn-dangerous')) continue;
-              if (btn.closest('.ant-pagination, .ant-tabs-tabpane-hidden')) continue;
+              if (btn.disabled || btn.classList.contains('text-destructive')) continue;
+              if (btn.closest('[data-page-inactive], [hidden]')) continue;
               const rect = btn.getBoundingClientRect();
               const style = window.getComputedStyle(btn);
               if (rect.width <= 0 || rect.height <= 0 || style.display === 'none' || style.visibility === 'hidden') {

@@ -2,7 +2,7 @@
 """Prototype 与 Design 的确定性一致性检查。
 
 在零构建 + 共享组件自动输出 DOM 锚点架构下，静态脚本只做低误报的确定性比对：
-校验 `routes.jsx` 路由页面与 `workflow.js` 状态/动作是否全部落在已验证 Design Index 授权集合内。
+校验 `routes.jsx` / `routes.js` 路由页面与 `workflow.js` 状态/动作是否全部落在已验证 Design Index 授权集合内。
 """
 
 from __future__ import annotations
@@ -507,6 +507,10 @@ def _run(root: Path, prototype_src: Path | None = None, design_manifest: Path | 
     proto_src = (prototype_src or (root / "output" / "prototype" / "src")).resolve()
     manifest_path = (design_manifest or (root / "output" / "design" / "设计集清单.json")).resolve()
     routes_path = proto_src / "routes.jsx"
+    if not routes_path.is_file():
+        routes_fallback = proto_src / "routes.js"
+        if routes_fallback.is_file():
+            routes_path = routes_fallback
     workflow_path = proto_src / "workflow.js"
     workflow_rel = workflow_path.relative_to(root).as_posix() if workflow_path.is_relative_to(root) else str(workflow_path)
     source: dict[str, Any] = {
