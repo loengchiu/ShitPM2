@@ -1,4 +1,4 @@
-// 业务层唯一出口：38 个具名导出（16 业务组件 + 5 hook + 7 helper + 10 高频基础件）。
+// 业务层唯一出口：39 个具名导出（17 业务组件 + 5 hook + 7 helper + 10 高频基础件）。
 // 其余 58 个基础件请按 ../../shared/ui/primitives/<name>.jsx 直引，不走桶导出。
 export {
   PageHeader,
@@ -14,6 +14,7 @@ export {
   RowActions,
   IconButton,
   FormSection,
+  SplitWorkbench,
   ActionBar,
   EmptyState,
   PageFooter,

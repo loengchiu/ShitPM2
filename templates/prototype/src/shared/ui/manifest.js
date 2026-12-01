@@ -1,4 +1,4 @@
-// 组件索引：68 件基础件 + 16 业务组件 + 5 hook + 7 helper = 96 条。
+// 组件索引：68 件基础件 + 17 业务组件 + 5 hook + 7 helper = 97 条。
 // 仅供 skill / review / 生成器读取，业务页面不得 import 本文件。
 export const UI_MANIFEST = [
   {
@@ -619,7 +619,8 @@ export const UI_MANIFEST = [
       "全部"
     ],
     "props": [
-      "ResizablePanelGroup"
+      "ResizablePanelGroup",
+      "ResizableHandle"
     ]
   },
   {
@@ -1014,7 +1015,9 @@ export const UI_MANIFEST = [
       "items",
       "variant",
       "column",
-      "card"
+      "card",
+      "emptyDisplay",
+      "emptyText"
     ]
   },
   {
@@ -1048,7 +1051,8 @@ export const UI_MANIFEST = [
       "record",
       "statusKey",
       "onAction",
-      "handlers"
+      "handlers",
+      "showWhenDisallowed"
     ]
   },
   {
@@ -1127,6 +1131,26 @@ export const UI_MANIFEST = [
       "actions",
       "children",
       "footer"
+    ]
+  },
+  {
+    "name": "SplitWorkbench",
+    "kind": "business",
+    "path": "index.jsx",
+    "inBarrel": true,
+    "用途": "业务组件",
+    "适用页型": [
+      "详情页"
+    ],
+    "props": [
+      "main",
+      "side",
+      "mainSize",
+      "minMainSize",
+      "minSideSize",
+      "stackAt",
+      "gap",
+      "className"
     ]
   },
   {

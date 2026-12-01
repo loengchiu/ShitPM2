@@ -8,7 +8,7 @@
 
 - **公司底线**：页签行为与尺寸、一级页面标题口径、状态完整、可访问性、DOM 锚点、token 唯一来源与状态色映射。违反即 P1/P2，不因“项目风格”豁免。
 - **项目规范**：`output/prototype/.interface-design/system.md` 声明的密度、布局偏好、品牌表达。与公司底线冲突时以公司底线为准，属 P1。
-- **单页设计**：主任务、信息优先级、区块节奏、图表位置。仅当“等宽卡片机械堆叠、无信息主次、页面结构整页照搬示例”时判为问题，属 P2，且必须指出与 Design 事实或内容不符之处，不以主观风格偏好判负。
+- **单页设计**：场景、骨架、区块分配、动作。仅当“等宽卡片机械堆叠、无信息主次、页面结构整页照搬示例、判断卡「本阶段不出现」的区块仍渲染、Design 标注「始终」的区块未渲染”时判为问题，属 P2，且必须指出与 Design 事实或内容不符之处，不以主观风格偏好判负。
 
 审查者不得把项目规范或单页设计偏好写成公司底线；也不得因实现了公司底线就宣称单页设计合格。
 
@@ -39,7 +39,7 @@
 | 21. 图标与图表统一 | `lucide-react` 图标名臆造或引入其他图标库依赖；图表未用 `Chart`（ECharts）或残留旧图表命名 | [Prototype 视觉规范](../references/prototype-visual-spec.md)；[Prototype 写作规则](../references/prototype-writing.md) | P2 | `content` / 页面或图表 |
 | 22. 筛选形态与组件边界 | `≤4` 筛选项放进 `QueryCard` 或 `≥5` 筛选项塞入单行 `Toolbar`；`Drawer` 按钮未放 Header 右侧或与 `ActionBar` 重复 | [Prototype 页面类型规范](../references/prototype-page-types.md)；[Prototype 写作规则](../references/prototype-writing.md) | P2 | `content` / 页面或元素 |
 | 23. 跨层运行时契约 | 可见操作无结果；Form 缺少稳定 `name`/`rules`；Hash `query` 被丢弃或同路径 `query` 不更新；以 `?mode=` 替代状态机/权限判断；编辑未保存未用 `useDirtyGuard`；未使用 `useFeedback()` 而调用原生 `alert`/`confirm`；1440 宽度横向溢出或 Portal 弹层异常 | [Prototype 写作规则](../references/prototype-writing.md)；[Prototype 视觉规范](../references/prototype-visual-spec.md) | P1 | `structure` / `content` / affected_objects |
-| 24. 角色权限与状态机表达 | 无权限菜单渲染后置灰、切换角色后残留无权限页签或直达受限路由未拦截；状态机操作未走 `workflow.js` + `FlowActions`（无权限应不渲染、状态不满足应 `disabled` + 悬浮原因、自定义弹窗未设 `confirm: false` 致双确认）；静默推断高影响权限或数据范围（未按角色切换实测数据差异） | [Prototype 写作规则](../references/prototype-writing.md)；[Prototype Review Skill](../skills/spm-prototype-review/SKILL.md) | P1 | `content` / 页面或动作 |
+| 24. 角色权限与状态机表达 | 无权限菜单渲染后置灰、切换角色后残留无权限页签或直达受限路由未拦截；状态机操作未走 `workflow.js` + `FlowActions`（无权限应不渲染、状态不满足不渲染（`FlowActions` 默认隐藏，需要置灰时显式传 `showWhenDisallowed`）、自定义弹窗未设 `confirm: false` 致双确认）；静默推断高影响权限或数据范围（未按角色切换实测数据差异） | [Prototype 写作规则](../references/prototype-writing.md)；[Prototype Review Skill](../skills/spm-prototype-review/SKILL.md) | P1 | `content` / 页面或动作 |
 | 25. 页面类型结构与官方布局合规 | 未按 [Prototype 页面类型规范](../references/prototype-page-types.md) 匹配页型与官方结构（分页总条数、空字段 `—`、百分比未用 `valueType: 'percent'`、宽表写死过小 `scroll.x` 挤折中文、长文本省略、看板图表 ≤4 等） | [Prototype 页面类型规范](../references/prototype-page-types.md)；[Prototype 视觉规范](../references/prototype-visual-spec.md) | P2 | `content` / 页面或元素 |
 | 26. 一级页面不放大标题 | 一级页面（`menu: true`）渲染了页面级主标题、副标题或返回按钮；或内页 `subtitle` 重述页面用途而非承载 Design 口径 | [Prototype 页面类型规范](../references/prototype-page-types.md) | P2 | `content` / 页面或元素 |
 | 27. 原型标题为项目名称 | `src/project.config.js` 的 `name`（或 `document.title`/Brand）仍为「原型系统」「项目名称」等默认占位 | [Prototype 写作规则](../references/prototype-writing.md) | P2 | `structure` / 页面或壳层 |

@@ -24,20 +24,20 @@
 | 批量操作表格 | `DataTable(rowSelection)` + `BatchBar` | `Checkbox`、`AlertDialog` | 无选中仍常驻批量条 |
 | 多步骤表单 | `PageHeader` + `FormSection` + `ActionBar` | `Form`、`Steps`、`useDirtyGuard` | 单页塞 3 个以上主按钮 |
 | 配置分组表单 | `PageHeader` + 多个 `FormSection` + `ActionBar` | `Form`、`Switch`、`Radio`、`Tabs` | 无保存入口 |
-| 对象详情 | `PageHeader` + `DetailList` + `FlowActions` | `StatusTag`、`Card` | 用禁用输入框展示只读 |
+| 对象详情 | 审核类：`PageHeader` + `SplitWorkbench`（主区证据 + 侧区审核台）+ `FlowActions`；档案类：`PageHeader` + `DetailList` | `StatusTag`、`Card` | 用禁用输入框展示只读 |
 | 看板 | `MetricCard` + `SectionCard` + `Chart` | `Badge` | 图表超过 4 个、看板下钻 |
 
 查不到时按 `primitives/<name>.jsx` 直引，组件名以 `src/shared/ui/manifest.js` 为准。
 
 ## 共享 UI 导出分层
 
-- `src/shared/ui/index.jsx` 只具名导出 38 项：16 个业务组件、5 个 hook、7 个 helper、10 个高频基础件（`Button`/`Input`/`Select`/`Card`/`Badge`/`Label`/`Table`/`Dialog`/`Tabs`/`Tooltip`）。禁止 `export *`。
+- `src/shared/ui/index.jsx` 只具名导出 39 项：17 个业务组件、5 个 hook、7 个 helper、10 个高频基础件（`Button`/`Input`/`Select`/`Card`/`Badge`/`Label`/`Table`/`Dialog`/`Tabs`/`Tooltip`）。禁止 `export *`。
 - 其余基础件按 `../../shared/ui/primitives/<name>.jsx` 直引；`primitives/` 内部互相引用只用相对路径。
 - 组件库已覆盖 65 个 shadcn 组件 + `result` / `upload` + `toaster`；页面里不手写基础控件，缺件先登记 `manifest.js` 再补。
 
-## 业务组件与 hook（旧契约，同名同属性）
+## 业务组件与 hook（同名同属性，新增件同样遵循）
 
-`PageHeader`、`SectionCard`、`MetricCard`、`Toolbar`、`QueryCard`、`DataTable`、`DetailList`、`StatusTag`、`FlowActions`、`BatchBar`、`RowActions`、`IconButton`、`FormSection`、`ActionBar`、`EmptyState`、`PageFooter`；`useRole`、`useShell`、`useFeedback`、`useDirtyGuard`、`useWorkflows`。属性表见 `skills/spm-prototype/SKILL.md` 与 `manifest.js`。
+`PageHeader`、`SectionCard`、`MetricCard`、`Toolbar`、`QueryCard`、`DataTable`、`DetailList`、`SplitWorkbench`、`StatusTag`、`FlowActions`、`BatchBar`、`RowActions`、`IconButton`、`FormSection`、`ActionBar`、`EmptyState`、`PageFooter`；`useRole`、`useShell`、`useFeedback`、`useDirtyGuard`、`useWorkflows`。属性表见 `skills/spm-prototype/SKILL.md` 与 `manifest.js`。
 
 ## 图标、图表与表单
 

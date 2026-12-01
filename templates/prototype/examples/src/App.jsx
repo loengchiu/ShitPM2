@@ -73,11 +73,16 @@ export default function App({ routes = defaultRoutes }) {
       if (!blockedRoute && activeRoute && activeRoute.path !== '*' && !next.some((tab) => tab.key === activeKey)) {
         next.push(createTab(activeRoute, search));
       } else if (!blockedRoute && activeRoute && activeRoute.path !== '*') {
-        const existing = next.find((tab) => tab.key === activeKey);
-        if (existing && existing.search !== (search || '')) existing.search = search || '';
+        const index = next.findIndex((tab) => tab.key === activeKey);
+        const existing = next[index];
+        // 同路由换 query 时必须换掉 tab 对象，否则 setTabs 拿到同一个 prev 会跳过重渲染，
+        // Page 的 search 永远停在旧值。只有换新对象才会把新 search 传给页面。
+        if (existing && existing.search !== (search || '')) next[index] = { ...existing, search: search || '' };
       }
       const capped = capTabs(next, activeKey);
-      const unchanged = capped.length === prev.length && capped.every((tab, index) => tab.key === prev[index].key);
+      const unchanged =
+        capped.length === prev.length &&
+        capped.every((tab, index) => tab.key === prev[index].key && tab.search === prev[index].search);
       return unchanged ? prev : capped;
     });
   }, [activeKey, activeRoute, blockedRoute, role, search, findRoute, findHomeRoute]);

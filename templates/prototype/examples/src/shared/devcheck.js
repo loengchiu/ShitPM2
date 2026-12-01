@@ -140,9 +140,9 @@ const RULES = [
     id: 'device-explain',
     label: '不出现研发解释文字',
     run: () => {
-      const bar = document.querySelector('.page-action-bar');
+      const bar = document.querySelector('.page-action-bar, [data-slot="side"]');
       if (!bar) return null;
-      return /（.*接口.*）|触发时机/.test(bar.textContent || '') ? '操作栏出现研发解释文字' : null;
+      return /（.*接口.*）|触发时机/.test(bar.textContent || '') ? '操作区出现研发解释文字' : null;
     },
   },
 ];

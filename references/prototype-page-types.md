@@ -13,7 +13,7 @@
 | 3 | 批量操作表格 | 类 1/2 + 行选择与批量动作 | `DataTable(rowSelection)` + `BatchBar`（无选中不渲染、危险动作二次确认） |
 | 4 | 多步骤长流程表单 | ≥3 步或步骤有先后依赖 | `Steps` + `FormSection` + `useDirtyGuard` + 底部 `ActionBar` |
 | 5 | 配置类分组表单 | 单页多分组、无步骤依赖 | 多个 `FormSection` + `Tabs`/`Switch`/`Radio` + 底部保存 |
-| 6 | 对象详情页 | 只读呈现单对象 | `PageHeader` + 返回 + `DetailList` + `FlowActions` |
+| 6 | 对象详情页 | 只读呈现单对象 | 审核类：`PageHeader` + 返回 + `SplitWorkbench`（主区证据 + 侧区审核台）+ `FlowActions`；档案类：`PageHeader` + 返回 + `DetailList`；两类均只读展示，不新增字段 |
 | 7 | 看板页 | 一屏指标 + 图表汇总 | `MetricCard` + `Chart`（≤4）+ 摘要区块 |
 | — | 公共页 | 结果页 / 异常页 | `Result`（`[data-result]`）+ 返回入口 |
 
@@ -25,6 +25,7 @@
 ## 组件边界（能力，不锁定结构）
 
 - 筛选形态按数量判别：≥5 项用 `QueryCard`，≤4 项用单行 `Toolbar`；这是唯一可硬判的形态规则。
-- 详情只读用 `DetailList`；编辑走弹窗或抽屉；弹层内 `DetailList` / `FormSection` 用 `card={false}`。
+- 详情页的“审核类（当前状态有推进动作）”用 `SplitWorkbench` 分主区、侧区，档案类（无推进动作）用单列 `DetailList`；区块内只读字段一律用 `DetailList card={false}`；编辑走弹窗或抽屉；弹层内 `FormSection` 用 `card={false}`。
+- 区块「本阶段不出现」的判定只看 Design 的区块级展示条件，不看某个字段的展示条件；字段级条件不构成区块准入。
 - 页面级操作位置按页型放置：列表页放卡片头部右上（shadcn `CardAction`），多步骤长流程表单用底部 `ActionBar`；不把列表页操作统一压到底部。表格分页、空值与长文本省略由 `DataTable` 承担。
 - 上述以外的区块顺序、卡片数量、密度、图表位置，由本页设计判断决定，不要求对齐示例页。

@@ -16,8 +16,8 @@ Prototype 是 Design 的直接下游，采用零构建 React 19 + shadcn/Radix +
 
 1. 只表达 Design 已定义的页面、字段、状态、角色、动作；不新增未定义事实。
 2. 数据范围、审批链、谁能删谁、跨组织可见、金额口径属于高影响，必须问用户，不得静默拍板；数据范围差异默认不额外渲染区域提示条，以角色切换实测数据差异为准。
-3. `src/workflow.js` 的状态、动作、角色逐条来自 Design 状态机；流转动作走 `FlowActions`（需先录入意见再执行的危险动作在 `workflow.js` 配 `confirm: false`），禁止用 URL `?mode=` 决定状态机或权限。
-4. 写页面前先按 `$BUNDLE/references/prototype-visual-craft.md`「页面设计判断」填四项（主任务、信息优先级、区块节奏、规则覆盖），再按 `$BUNDLE/references/prototype-page-types.md` 判断页型、挑选组件组合；`templates/prototype/examples/` 下的示例页只作组件组合参考，禁止整页复制为输出。查不到组件才翻 65 件详表，组件名以 `src/shared/ui/manifest.js` 为准。详情页用 `DetailList` 只读，Modal/Drawer 内用 `DetailList card={false}` 与 `FormSection card={false}`；看板不下钻、图表不超过 4 个。
+3. `src/workflow.js` 的状态、动作、角色逐条来自 Design 状态机；流转动作走 `FlowActions`（需先录入驳回原因或审核意见再执行的危险动作在 `workflow.js` 配 `confirm: false`），禁止用 URL `?mode=` 决定状态机或权限。
+4. 写页面前先按 `$BUNDLE/references/prototype-visual-craft.md`「页面设计判断」填四项（场景、骨架、区块分配、动作），再按 `$BUNDLE/references/prototype-page-types.md` 判断页型、挑选组件组合；`templates/prototype/examples/` 下的示例页只作组件组合参考，禁止整页复制为输出。查不到组件才翻 68 件基础件详表，组件名以 `src/shared/ui/manifest.js` 为准。详情页只读用 `DetailList`；审核类详情页用 `SplitWorkbench` 分主区、侧区，档案类详情页保持单列 `DetailList`；Modal/Drawer 内用 `DetailList card={false}` 与 `FormSection card={false}`；看板不下钻、图表不超过 4 个。
 5. 表格列声明 `valueType`（`money`/`number`/`percent`/`text`/`status`）并保留默认横向滚动防中文折行；空值传 `null`/`undefined`/`''`（不传 `'-'`）；单字段独立卡片用 `Form.Item field="..."` 省略重复 `label`；编辑未保存离页守卫用 `useDirtyGuard()`。
 6. 页面文案是业务用户在生产系统里看到的话（禁止公式、触发时机、后台说明、解释性括号或未定义 CSS 变量）；不可见规则交给 `spm-prototype-mark`。
 7. 每个可见按钮都要有可观察结果（弹层、校验、状态变化、列表变化、跳转、提示）；做不出就删；`src/modules/` JSX 严禁手写 `data-page`/`data-field`/`data-operation`/`data-state`。
@@ -34,9 +34,10 @@ Prototype 是 Design 的直接下游，采用零构建 React 19 + shadcn/Radix +
 | `Toolbar` | `children` / `actions` / `onSearch` / `onReset` / `searchText` / `resetText` / `primary` / `title` |
 | `QueryCard` | `form` / `items` / `children` / `defaultCollapsed` / `visibleCount` / `initialValues` / `onSearch` / `onReset` / `title` |
 | `DataTable` | 列：`key`/`dataIndex`/`field`/`title`/`children`/`render`/`width`/`align`/`ellipsis`/`isAction`/`valueType`/`flow`/`fixed`；表：`dataSource`/`rowKey`/`loading`/`pagination`/`rowSelection`/`scroll` |
-| `DetailList` | `title`/`extra`/`items[].field/span/roles`/`variant`/`column`/`card`/`loading` |
+| `DetailList` | `title`/`extra`/`items[].field/span/roles`/`variant`/`column`/`card`/`loading`/`emptyDisplay`/`emptyText` |
 | `StatusTag` | `flow`/`state`/`status`/`text`/`color`，读 `workflow.js` |
-| `FlowActions` | `flow`/`record`/`statusKey`/`onAction`/`handlers`/`size` |
+| `FlowActions` | `flow`/`record`/`statusKey`/`onAction`/`handlers`/`size`/`showWhenDisallowed`（默认隐藏当前状态不可执行的动作） |
+| `SplitWorkbench` | `main`/`side`/`mainSize`/`minMainSize`/`minSideSize`/`stackAt`/`gap`/`className`；审核类详情页主区 + 侧区 |
 | `BatchBar` | `selectedCount`/`onClear`/`actions`（`clearAfter`） |
 | `RowActions` | `items`（`roles`/`onClick`/`confirm`）/`maxVisible=3` |
 | `IconButton` | `icon`/`danger`/`loading`/`disabled`/`ariaLabel`/`operation` |

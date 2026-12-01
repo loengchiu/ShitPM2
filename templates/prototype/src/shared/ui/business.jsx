@@ -37,6 +37,7 @@ import {
 } from './primitives/alert-dialog.jsx';
 import { useRole, useShell, useWorkflows, resolveFlow } from './contexts.jsx';
 import { injectOperationAnchors } from './anchors.jsx';
+import * as ResizablePrimitive from 'react-resizable-panels';
 import projectConfig from '../../project.config.js';
 
 /* ---------------- 确认弹窗（全局，供 useFeedback 与业务组件共用） ---------------- */
@@ -702,15 +703,89 @@ export function StatusTag({ flow, state, status, text, color }) {
   );
 }
 
+/* ---------------- 主从工作台 ---------------- */
+export function SplitWorkbench({
+  main,
+  side,
+  mainSize = 64,
+  minMainSize = 48,
+  minSideSize = 22,
+  stackAt = 960,
+  gap = 'gap-6',
+  className = '',
+}) {
+  const [stacked, setStacked] = useState(false);
+  const PanelGroup = ResizablePrimitive.Group || ResizablePrimitive.PanelGroup;
+  const Panel = ResizablePrimitive.Panel;
+  const Handle = ResizablePrimitive.Separator || ResizablePrimitive.PanelResizeHandle;
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const query = window.matchMedia(`(max-width: ${stackAt - 1}px)`);
+    const sync = () => setStacked(query.matches);
+    sync();
+    query.addEventListener?.('change', sync);
+    return () => query.removeEventListener?.('change', sync);
+  }, [stackAt]);
+
+  if (stacked) {
+    return (
+      <div className={cn('proto-split-workbench flex flex-col', gap, className)} data-layout="stacked">
+        <div className="min-w-0" data-slot="main">
+          {main}
+        </div>
+        {side ? (
+          <div className="min-w-0" data-slot="side">
+            {side}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <PanelGroup
+      direction="horizontal"
+      className={cn('proto-split-workbench items-stretch', className)}
+      data-layout="split"
+    >
+      <Panel defaultSize={mainSize} minSize={minMainSize} className="min-w-0">
+        <div className={cn('flex h-full flex-col', gap)} data-slot="main">
+          {main}
+        </div>
+      </Panel>
+      {side ? (
+        <>
+          <Handle className="mx-3 w-px bg-border" />
+          <Panel defaultSize={100 - mainSize} minSize={minSideSize} className="min-w-0">
+            <div className={cn('flex h-full flex-col', gap)} data-slot="side">
+              {side}
+            </div>
+          </Panel>
+        </>
+      ) : null}
+    </PanelGroup>
+  );
+}
+
 /* ---------------- 流程动作 ---------------- */
-export function FlowActions({ flow, record, statusKey = 'status', onAction, handlers, size = 'sm', className = '' }) {
+export function FlowActions({
+  flow,
+  record,
+  statusKey = 'status',
+  onAction,
+  handlers,
+  size = 'sm',
+  showWhenDisallowed = false,
+  className = '',
+}) {
   const role = useRole();
   const workflows = useWorkflows();
   const flowObj = resolveFlow(flow, workflows);
   const current = record ? record[statusKey] : undefined;
   const actions = (flowObj?.actions || []).filter((a) => {
     if (a.roles && !a.roles.includes(role.key)) return false;
-    if (a.hideWhenDisallowed && a.from && !a.from.includes(current)) return false;
+    if (!showWhenDisallowed && a.from && !a.from.includes(current)) return false;
     return true;
   });
   if (!actions.length) return null;
@@ -739,7 +814,7 @@ export function FlowActions({ flow, record, statusKey = 'status', onAction, hand
           <Button
             key={action.key || opName || idx}
             size={size}
-            variant={action.danger ? 'destructive' : action.primary && !onAction ? 'default' : 'outline'}
+            variant={action.danger ? 'destructive' : action.primary ? 'default' : 'outline'}
             disabled={!allowed}
             title={!allowed ? action.disabledReason || `当前状态下不可执行「${action.label}」` : undefined}
             data-operation={opName}
@@ -957,12 +1032,24 @@ function formatDetailValue(value) {
   return value;
 }
 
-export function DetailList({ title, extra, items = [], variant = 'pair', column, card = true, loading = false, className = '' }) {
+export function DetailList({
+  title,
+  extra,
+  items = [],
+  variant = 'pair',
+  column,
+  card = true,
+  loading = false,
+  emptyDisplay = false,
+  emptyText = '暂无详情数据',
+  className = '',
+}) {
   const role = useRole();
   const effectiveColumn = column !== undefined ? column : variant === 'pair' ? 2 : 1;
   const listClass = variant === 'pair' ? 'detail-list' : 'detail-list-textarea';
   const anchoredExtra = injectOperationAnchors(extra);
   const visible = items.filter((item) => !item.roles || item.roles.includes(role.key));
+  const emptyVisible = loading || visible.length > 0 || emptyDisplay;
 
   const content = loading ? (
     <div className="space-y-2 p-4">
@@ -972,7 +1059,7 @@ export function DetailList({ title, extra, items = [], variant = 'pair', column,
     </div>
   ) : visible.length === 0 ? (
     <div className="p-4">
-      <EmptyState compact title="暂无详情数据" />
+      <EmptyState compact title={emptyText} />
     </div>
   ) : (
     <dl
@@ -1009,6 +1096,7 @@ export function DetailList({ title, extra, items = [], variant = 'pair', column,
 
   const wrapperClass = card ? `${listClass}-card` : `${listClass}-bare`;
   if (!card) {
+    if (!emptyVisible) return null;
     return (
       <div className={cn('proto-detail-list', wrapperClass, className)}>
         {title ? <div className="mb-2 text-[16px] font-semibold">{title}</div> : null}
@@ -1016,6 +1104,7 @@ export function DetailList({ title, extra, items = [], variant = 'pair', column,
       </div>
     );
   }
+  if (!emptyVisible) return null;
   return (
     <section
       className={cn('proto-detail-list rounded-xl border border-border bg-card shadow-sm', wrapperClass, className)}
@@ -1046,6 +1135,7 @@ export default {
   RowActions,
   IconButton,
   FormSection,
+  SplitWorkbench,
   ActionBar,
   EmptyState,
   PageFooter,
