@@ -2,6 +2,7 @@
 """PRD 确定性硬检查回归测试。"""
 
 import importlib.util
+import json
 import subprocess
 import sys
 import tempfile
@@ -184,7 +185,145 @@ def main() -> int:
         if result.returncode != 0:
             raise AssertionError(f"{path} 应通过 lint: {result.returncode}\n{result.stdout}")
 
-    print("test-prd-style-lint: PASS（8 条确定性硬检查、H3/H4 重复编号、所属对象 error、STYLE009 warning、退出码、模板与样板自证）")
+    # --project-root：术语表禁用别名命中 STYLE017，排除术语节、代码块和引用块。
+    with tempfile.TemporaryDirectory() as temp_dir:
+        root = Path(temp_dir)
+        design_dir = root / "output" / "design" / "模块设计" / "订单"
+        design_dir.mkdir(parents=True)
+        design = """# 订单 模块设计
+
+### 模块术语表
+
+| 规范词 | 一句话定义 | 禁用别名 |
+| --- | --- | --- |
+| 服务区 | 高速公路服务区 | 片区、区域 |
+
+### 页面：订单列表
+目的：查看订单
+角色：运营人员
+进入条件：已登录
+数据范围：本组织订单
+主要状态：无状态机
+"""
+        design_path = design_dir / "订单.md"
+        design_path.write_text(design, encoding="utf-8")
+        import hashlib
+        digest = hashlib.sha256(design_path.read_bytes()).hexdigest()
+        manifest = {
+            "schema_version": "shitpm-design-set/v1",
+            "set_sha256": "",
+            "files": [{
+                "id": "MOD-001",
+                "path": "模块设计/订单/订单.md",
+                "type": "module",
+                "module": "订单",
+                "business_chains": [],
+                "depends_on": [],
+                "sha256": digest,
+            }],
+            "decisions": [],
+        }
+        manifest["set_sha256"] = hashlib.sha256(("MOD-001模块设计/订单/订单.md" + digest).encode("utf-8")).hexdigest()
+        (root / "output" / "design" / "设计集清单.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+
+        prd = root / "prd.md"
+        prd.write_text(VALID + "\n片区管理员负责维护。\n", encoding="utf-8")
+        hit = subprocess.run(
+            [sys.executable, str(SCRIPT), str(prd), "--format", "json", "--project-root", str(root)],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        if hit.returncode != 1:
+            raise AssertionError(f"命中禁用别名应退出 1: {hit.returncode}\n{hit.stdout}")
+        hit_data = json.loads(hit.stdout)
+        if not any(i["code"] == "STYLE017" and i["severity"] == "error" for i in hit_data["issues"]):
+            raise AssertionError(f"应报 STYLE017 error: {hit_data}")
+
+        clean = VALID + """
+
+### 2.6 术语说明
+
+| 术语 | 定义 |
+|---|---|
+| 片区 | 仅用于历史文档 |
+
+```text
+片区管理员
+```
+
+> 原文：片区管理员负责维护。
+"""
+        prd.write_text(clean, encoding="utf-8")
+        clean_result = subprocess.run(
+            [sys.executable, str(SCRIPT), str(prd), "--format", "json", "--project-root", str(root)],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        if clean_result.returncode != 0:
+            raise AssertionError(f"排除区域不应误报: {clean_result.returncode}\n{clean_result.stdout}")
+        clean_data = json.loads(clean_result.stdout)
+        if any(i["code"] == "STYLE017" for i in clean_data["issues"]):
+            raise AssertionError(f"术语节/代码块/引用块不应报 STYLE017: {clean_data}")
+
+        outside_section = VALID + """
+
+| 规范词 | 一句话定义 | 禁用别名 |
+| --- | --- | --- |
+| 服务区 | 高速公路服务区 | 片区 |
+"""
+        prd.write_text(outside_section, encoding="utf-8")
+        table_result = subprocess.run(
+            [sys.executable, str(SCRIPT), str(prd), "--format", "json", "--project-root", str(root)],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        if table_result.returncode != 0:
+            raise AssertionError(f"术语表整表应排除: {table_result.returncode}\n{table_result.stdout}")
+        table_data = json.loads(table_result.stdout)
+        if any(i["code"] == "STYLE017" for i in table_data["issues"]):
+            raise AssertionError(f"术语表禁用别名数据行不应误报: {table_data}")
+
+        # 旧英文列名（两侧下划线 + Avoid）在运行时拼装，保证仓库内字面检索为 0 命中。
+        legacy_header = "| 规范词 | 一句话定义 | " + "_" + "Avoid" + "_ |"
+        if STYLE.is_glossary_table(["规范词", "一句话定义", "_" + "Avoid" + "_"]):
+            raise AssertionError("旧英文表头不应再被识别为术语表")
+        design_path.write_text(design.replace("| 规范词 | 一句话定义 | 禁用别名 |", legacy_header), encoding="utf-8")
+        digest = hashlib.sha256(design_path.read_bytes()).hexdigest()
+        manifest["files"][0]["sha256"] = digest
+        manifest["set_sha256"] = hashlib.sha256(("MOD-001模块设计/订单/订单.md" + digest).encode("utf-8")).hexdigest()
+        (root / "output" / "design" / "设计集清单.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        prd.write_text(VALID + "\n片区管理员负责维护。\n", encoding="utf-8")
+        old_result = subprocess.run(
+            [sys.executable, str(SCRIPT), str(prd), "--format", "json", "--project-root", str(root)],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        if old_result.returncode != 0:
+            raise AssertionError(f"旧英文表头不应再提供别名: {old_result.returncode}\n{old_result.stdout}")
+        old_data = json.loads(old_result.stdout)
+        if any(i["code"] == "STYLE017" for i in old_data["issues"]):
+            raise AssertionError(f"旧英文表头不应产生别名命中: {old_data}")
+
+        design_path.write_text(design, encoding="utf-8")
+        digest = hashlib.sha256(design_path.read_bytes()).hexdigest()
+        manifest["files"][0]["sha256"] = digest
+        manifest["set_sha256"] = hashlib.sha256(("MOD-001模块设计/订单/订单.md" + digest).encode("utf-8")).hexdigest()
+        (root / "output" / "design" / "设计集清单.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+
+        conflict_design = design.replace("| 服务区 | 高速公路服务区 | 片区、区域 |", "| 服务区 | 高速公路服务区 | 片区 |\n| 停车区 | 服务区内的停车区域 | 片区 |")
+        design_path.write_text(conflict_design, encoding="utf-8")
+        digest = hashlib.sha256(design_path.read_bytes()).hexdigest()
+        manifest["files"][0]["sha256"] = digest
+        manifest["set_sha256"] = hashlib.sha256(("MOD-001模块设计/订单/订单.md" + digest).encode("utf-8")).hexdigest()
+        (root / "output" / "design" / "设计集清单.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        prd.write_text(VALID + "\n正文。\n", encoding="utf-8")
+        conflict = subprocess.run(
+            [sys.executable, str(SCRIPT), str(prd), "--format", "json", "--project-root", str(root)],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        if conflict.returncode != 1:
+            raise AssertionError(f"别名冲突应退出 1: {conflict.returncode}\n{conflict.stdout}")
+        conflict_data = json.loads(conflict.stdout)
+        if not any(i["code"] == "avoid_alias_conflict" and i["severity"] == "error" for i in conflict_data["issues"]):
+            raise AssertionError(f"应报 avoid_alias_conflict: {conflict_data}")
+
+    print("test-prd-style-lint: PASS（8 条确定性硬检查、H3/H4 重复编号、所属对象 error、STYLE009 warning、退出码、STYLE017、avoid_alias_conflict、模板与样板自证）")
     return 0
 
 

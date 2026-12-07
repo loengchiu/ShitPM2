@@ -662,6 +662,9 @@ def _parse_design(content: str, design_sha256: str, require_current_format: bool
             page_public["blocks"].append(block_public)
         pages_public.append(page_public)
 
+    state_machines, state_machine_errors = _extract_state_machines(content)
+    errors.extend(state_machine_errors)
+
     return {
         "schema_version": SCHEMA_VERSION,
         "artifact_path": "output/design/设计集清单.json",
@@ -671,7 +674,7 @@ def _parse_design(content: str, design_sha256: str, require_current_format: bool
         "fields": [_node_public(field) | {"page_id": field["page_id"], "block_id": field["block_id"]} for field in fields],
         "operations": [_node_public(operation) | {"page_id": operation["page_id"], "block_id": operation["block_id"]} for operation in operations],
         "states": _extract_states(pages),
-        "state_machines": _extract_state_machines(content),
+        "state_machines": state_machines,
         "errors": errors,
         "summary": {
             "pages": len(pages),
@@ -695,6 +698,31 @@ def _ancestor_id(node: dict[str, Any] | None, entity_type: str) -> str | None:
 
 _SM_KEYWORD_RE = re.compile(r"(?:状态机|生命周期|状态流转)")
 _STATE_TARGET_PLACEHOLDER_RE = re.compile(r"^(?:—|-|无|N/A|无(?:恢复|下一|后续)?状态机?)$")
+_STATE_KEY_RE = re.compile(r"^[a-z0-9_]+$")
+_QUOTED_STATE_RE = re.compile(r"「([^」]+)」")
+
+STATE_LIST_HEADERS = (
+    "状态名",
+    "英文键",
+    "所属对象",
+    "生命周期类型",
+    "初始状态",
+    "业务含义",
+    "可编辑性",
+    "是否终态",
+)
+TRANSITION_TABLE_HEADERS = (
+    "动作名",
+    "所属对象",
+    "前置状态",
+    "目标状态",
+    "执行角色",
+    "前置条件与副作用",
+    "失败与逆向",
+)
+VALID_LIFECYCLES = ("单向", "循环", "仅枚举")
+VALID_EDITABILITY = ("可编辑", "只读", "部分可编辑")
+VALID_INITIAL_FLAGS = ("是", "否")
 
 
 def _split_target_states(raw: str) -> list[str]:
@@ -713,48 +741,50 @@ def _split_target_states(raw: str) -> list[str]:
 
 
 
-def _extract_state_machines(content: str) -> list[dict[str, Any]]:
-    """从 Design Markdown 文本中提取明确状态机实体（### 或 #### 标题）及其六列表格与迁移边。
+def _header_has(headers: list[str], name: str) -> bool:
+    return any(name in header for header in headers)
 
-    遵循 references/design-state-format.md：
-    - 表头包含“状态”、“下一状态”，以及“触发动作/动作”或“操作人/角色”；
-    - 状态机实体归属到最近的 ### 或 #### 标题；
-    - 解析状态、含义、操作人、触发动作、下一状态、限制条件、是否终态（is_terminal）及迁移边；
-    - 自动处理多行出路（首列留空）；
-    - 普通散文、字段名、过程展示态不进入业务状态机集合。
-    """
-    lines = content.splitlines()
-    headings: list[dict[str, Any]] = []
-    for i, line in enumerate(lines, 1):
-        m = re.match(r"^(#{1,6})\s+(.+)$", line.strip())
-        if m:
-            headings.append({"level": len(m.group(1)), "title": m.group(2).strip(), "line": i})
 
-    tables: list[dict[str, Any]] = []
-    i = 0
-    while i < len(lines):
-        line = lines[i].strip()
-        if line.startswith("|") and line.endswith("|"):
-            start_line = i + 1
-            table_lines = [line]
-            i += 1
-            while i < len(lines) and lines[i].strip().startswith("|") and lines[i].strip().endswith("|"):
-                table_lines.append(lines[i].strip())
-                i += 1
-            if len(table_lines) >= 3:
-                headers = [c.strip() for c in table_lines[0].strip("|").split("|")]
-                sep = [c.strip() for c in table_lines[1].strip("|").split("|")]
-                if all(re.match(r"^:?-+:?$", s) for s in sep):
-                    rows = []
-                    for row_line in table_lines[2:]:
-                        rows.append([c.strip() for c in row_line.strip("|").split("|")])
-                    tables.append({"line": start_line, "headers": headers, "rows": rows})
+def _table_cell(headers: list[str], row: list[str], name: str) -> str:
+    for idx, header in enumerate(headers):
+        if header == name or name in header:
+            return row[idx].strip() if idx < len(row) else ""
+    return ""
+
+
+def _nearest_state_heading(headings: list[dict[str, Any]], table_line: int) -> dict[str, Any] | None:
+    nearest_heading = None
+    for head in sorted(headings, key=lambda x: x["line"], reverse=True):
+        if head["line"] >= table_line:
             continue
-        i += 1
+        if head["level"] <= 2:
+            break
+        if head["level"] in (3, 4) and _SM_KEYWORD_RE.search(head["title"]):
+            return head
+        if head["level"] in (3, 4) and nearest_heading is None:
+            nearest_heading = head
+    return nearest_heading
 
+
+def _machine_name(heading: dict[str, Any] | None) -> str:
+    entity_name = heading["title"] if heading else "未命名状态机"
+    clean_name = re.sub(r"^.*(?:状态机|生命周期|状态流转)[：:]\s*", "", entity_name).strip()
+    return clean_name or entity_name
+
+
+def _quoted_states(raw: str) -> list[str]:
+    return [item.strip() for item in _QUOTED_STATE_RE.findall(raw or "") if item.strip()]
+
+
+def _extract_legacy_state_machines(
+    tables: list[dict[str, Any]],
+    headings: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """旧六列兼容解析，行为保持不变，只额外标记 legacy_state_table。"""
     machines: list[dict[str, Any]] = []
     for t in tables:
         h = t["headers"]
+
         def find_col(candidates):
             for idx, col in enumerate(h):
                 for cand in candidates:
@@ -772,21 +802,9 @@ def _extract_state_machines(content: str) -> list[dict[str, Any]]:
         if state_col is None or next_col is None or (action_col is None and op_col is None):
             continue
 
-        nearest_heading = None
-        for head in sorted(headings, key=lambda x: x["line"], reverse=True):
-            if head["line"] < t["line"]:
-                if head["level"] <= 2:
-                    break
-                if head["level"] in (3, 4) and _SM_KEYWORD_RE.search(head["title"]):
-                    nearest_heading = head
-                    break
-                if head["level"] in (3, 4) and nearest_heading is None:
-                    nearest_heading = head
-
+        nearest_heading = _nearest_state_heading(headings, t["line"])
         entity_name = nearest_heading["title"] if nearest_heading else "未命名状态机"
-        clean_name = re.sub(r"^.*(?:状态机|生命周期|状态流转)[：:]\s*", "", entity_name).strip()
-        if not clean_name:
-            clean_name = entity_name
+        clean_name = _machine_name(nearest_heading)
 
         states_dict: dict[str, dict[str, Any]] = {}
         transitions: list[dict[str, Any]] = []
@@ -836,7 +854,6 @@ def _extract_state_machines(content: str) -> list[dict[str, Any]]:
                 states_dict[from_s]["transitions"].append(trans)
                 transitions.append(trans)
 
-                # 纯目标状态并入状态集合，并同步拆分组合目标值（防假绿）
                 for target_token in _split_target_states(to_s):
                     if target_token not in states_dict:
                         states_dict[target_token] = {
@@ -854,9 +871,303 @@ def _extract_state_machines(content: str) -> list[dict[str, Any]]:
                 "line": t["line"],
                 "states": list(states_dict.values()),
                 "transitions": transitions,
+                "legacy_state_table": True,
+            })
+    return machines
+
+
+def _extract_state_machines(content: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """从 Design Markdown 文本中提取状态机实体及其状态清单与流转表。
+
+    8+7 新格式按对象分组并执行模型前置校验和结构闭环校验；旧六列仍可解析，
+    标记 legacy_state_table=True，只输出升级提示，不产生新增 error。
+    """
+    lines = content.splitlines()
+    headings: list[dict[str, Any]] = []
+    for i, line in enumerate(lines, 1):
+        m = re.match(r"^(#{1,6})\s+(.+)$", line.strip())
+        if m:
+            headings.append({"level": len(m.group(1)), "title": m.group(2).strip(), "line": i})
+
+    tables: list[dict[str, Any]] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        if line.startswith("|") and line.endswith("|"):
+            start_line = i + 1
+            table_lines = [line]
+            i += 1
+            while i < len(lines) and lines[i].strip().startswith("|") and lines[i].strip().endswith("|"):
+                table_lines.append(lines[i].strip())
+                i += 1
+            if len(table_lines) >= 3:
+                headers = [c.strip() for c in table_lines[0].strip("|").split("|")]
+                sep = [c.strip() for c in table_lines[1].strip("|").split("|")]
+                if all(re.match(r"^:?-+:?$", s) for s in sep):
+                    rows = []
+                    for row_line in table_lines[2:]:
+                        rows.append([c.strip() for c in row_line.strip("|").split("|")])
+                    tables.append({"line": start_line, "headers": headers, "rows": rows})
+            continue
+        i += 1
+
+    state_tables: list[dict[str, Any]] = []
+    transition_tables: list[dict[str, Any]] = []
+    legacy_tables: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    for t in tables:
+        h = t["headers"]
+        has_state_list = _header_has(h, "英文键") and _header_has(h, "生命周期类型") and _header_has(h, "是否终态")
+        has_transition = (
+            _header_has(h, "动作名")
+            and _header_has(h, "前置状态")
+            and _header_has(h, "目标状态")
+            and _header_has(h, "失败与逆向")
+        )
+        if has_state_list:
+            if not _header_has(h, "所属对象"):
+                errors.append({
+                    "code": "missing_state_object_column",
+                    "message": "8 列状态清单缺少「所属对象」列，无法按对象校验状态机",
+                    "line": t["line"],
+                    "object": None,
+                })
+                continue
+            state_tables.append(t)
+            continue
+        if has_transition:
+            transition_tables.append(t)
+            continue
+        legacy_tables.append(t)
+
+    if not state_tables and not transition_tables:
+        return _extract_legacy_state_machines(legacy_tables, headings), errors
+
+    objects: dict[str, dict[str, Any]] = {}
+    for t in state_tables:
+        h = t["headers"]
+        heading = _nearest_state_heading(headings, t["line"])
+        for row_idx, row in enumerate(t["rows"]):
+            row_line = t["line"] + 2 + row_idx
+            name = _table_cell(h, row, "状态名")
+            if not name:
+                continue
+            obj = _table_cell(h, row, "所属对象")
+            key = _table_cell(h, row, "英文键")
+            lifecycle = _table_cell(h, row, "生命周期类型")
+            initial_raw = _table_cell(h, row, "初始状态")
+            editable = _table_cell(h, row, "可编辑性")
+            terminal_raw = _table_cell(h, row, "是否终态")
+            meaning = _table_cell(h, row, "业务含义")
+
+            if not obj:
+                errors.append({
+                    "code": "missing_state_object_column",
+                    "message": f"状态“{name}”缺少所属对象",
+                    "line": row_line,
+                    "object": None,
+                })
+                continue
+            if lifecycle not in VALID_LIFECYCLES:
+                errors.append({
+                    "code": "invalid_lifecycle_type",
+                    "message": f"对象“{obj}”的生命周期类型“{lifecycle}”非法，只允许 {'/'.join(VALID_LIFECYCLES)}",
+                    "line": row_line,
+                    "object": obj,
+                    "value": lifecycle,
+                })
+            if initial_raw not in VALID_INITIAL_FLAGS:
+                errors.append({
+                    "code": "invalid_initial_flag",
+                    "message": f"状态“{name}”的初始状态“{initial_raw}”非法，只允许 是/否",
+                    "line": row_line,
+                    "object": obj,
+                    "state": name,
+                    "value": initial_raw,
+                })
+            if editable not in VALID_EDITABILITY:
+                errors.append({
+                    "code": "invalid_editable_value",
+                    "message": f"状态“{name}”的可编辑性“{editable}”非法，只允许 {'/'.join(VALID_EDITABILITY)}",
+                    "line": row_line,
+                    "object": obj,
+                    "state": name,
+                    "value": editable,
+                })
+            if not _STATE_KEY_RE.fullmatch(key or ""):
+                errors.append({
+                    "code": "invalid_state_key",
+                    "message": f"状态“{name}”的英文键“{key}”非法，只允许小写字母、数字和下划线",
+                    "line": row_line,
+                    "object": obj,
+                    "state": name,
+                    "key": key,
+                })
+
+            bucket = objects.setdefault(obj, {
+                "title": heading["title"] if heading else obj,
+                "line": t["line"],
+                "states": [],
+                "lifecycles": set(),
+                "keys": {},
+            })
+            if key in bucket["keys"] and bucket["keys"][key] != name:
+                errors.append({
+                    "code": "invalid_state_key",
+                    "message": f"对象“{obj}”的英文键“{key}”重复，同一对象内必须唯一",
+                    "line": row_line,
+                    "object": obj,
+                    "state": name,
+                    "key": key,
+                })
+            bucket["keys"][key] = name
+            bucket["lifecycles"].add(lifecycle)
+            bucket["states"].append({
+                "name": name,
+                "key": key,
+                "object": obj,
+                "lifecycle": lifecycle,
+                "initial": initial_raw == "是",
+                "terminal": terminal_raw == "是",
+                "editable": editable,
+                "meaning": meaning,
+                "is_terminal": terminal_raw == "是",
+                "line": row_line,
+                "transitions": [],
             })
 
-    return machines
+    transitions_by_object: dict[str, list[dict[str, Any]]] = {}
+    for t in transition_tables:
+        h = t["headers"]
+        for row_idx, row in enumerate(t["rows"]):
+            row_line = t["line"] + 2 + row_idx
+            action = _table_cell(h, row, "动作名")
+            obj = _table_cell(h, row, "所属对象")
+            if not action or not obj:
+                continue
+            from_states = _quoted_states(_table_cell(h, row, "前置状态"))
+            to_states = _quoted_states(_table_cell(h, row, "目标状态"))
+            failure_states = _quoted_states(_table_cell(h, row, "失败与逆向"))
+            transition = {
+                "trigger": action,
+                "action": action,
+                "object": obj,
+                "from": "、".join(from_states),
+                "to": "、".join(to_states),
+                "from_states": from_states,
+                "to_states": to_states,
+                "operator": _table_cell(h, row, "执行角色"),
+                "condition": _table_cell(h, row, "前置条件与副作用"),
+                "failure": _table_cell(h, row, "失败与逆向"),
+                "failure_states": failure_states,
+                "line": row_line,
+            }
+            transitions_by_object.setdefault(obj, []).append(transition)
+
+    machines: list[dict[str, Any]] = []
+    enum_states: dict[str, dict[str, str]] = {}
+    for obj, bucket in objects.items():
+        transitions = transitions_by_object.get(obj, [])
+        state_names = {state["name"] for state in bucket["states"]}
+        lifecycles = {value for value in bucket["lifecycles"] if value in VALID_LIFECYCLES}
+        if len(lifecycles) > 1:
+            errors.append({
+                "code": "inconsistent_object_lifecycle",
+                "message": f"对象“{obj}”的状态写了多个生命周期类型：{'、'.join(sorted(lifecycles))}",
+                "line": bucket["line"],
+                "object": obj,
+                "values": sorted(lifecycles),
+            })
+        lifecycle = next(iter(lifecycles), "")
+        if lifecycle == "仅枚举":
+            for state in bucket["states"]:
+                enum_states.setdefault(state["name"], {})[obj] = state["name"]
+
+        for state in bucket["states"]:
+            outgoing = [
+                trans for trans in transitions
+                if state["name"] in trans.get("from_states", [])
+            ]
+            state["transitions"] = outgoing
+            if lifecycle == "仅枚举":
+                continue
+            if state["terminal"] and outgoing:
+                errors.append({
+                    "code": "terminal_with_outgoing",
+                    "message": f"终态“{state['name']}”仍有出边，终态不能再流转",
+                    "line": state["line"],
+                    "object": obj,
+                    "state": state["name"],
+                })
+            if not state["terminal"] and not outgoing:
+                errors.append({
+                    "code": "non_terminal_without_outgoing",
+                    "message": f"非终态“{state['name']}”没有出边，状态机悬空",
+                    "line": state["line"],
+                    "object": obj,
+                    "state": state["name"],
+                })
+
+        for state in bucket["states"]:
+            if state["initial"] or lifecycle == "仅枚举":
+                continue
+            incoming = [
+                trans for trans in transitions
+                if state["name"] in trans.get("to_states", [])
+            ]
+            if not incoming:
+                errors.append({
+                    "code": "non_initial_state_unreachable",
+                    "message": f"非初始状态“{state['name']}”没有任何入边，无法到达",
+                    "line": state["line"],
+                    "object": obj,
+                    "state": state["name"],
+                })
+
+        if lifecycle == "单向" and not any(state["terminal"] for state in bucket["states"]):
+            errors.append({
+                "code": "missing_terminal_for_oneway",
+                "message": f"单向对象“{obj}”没有任何终态",
+                "line": bucket["line"],
+                "object": obj,
+            })
+
+        for trans in transitions:
+            for ref in trans.get("failure_states", []):
+                if ref not in state_names:
+                    errors.append({
+                        "code": "invalid_failure_reference",
+                        "message": f"失败与逆向引用了对象“{obj}”不存在状态“{ref}”",
+                        "line": trans["line"],
+                        "object": obj,
+                        "state": ref,
+                    })
+
+        machines.append({
+            "entity": obj,
+            "title": bucket["title"],
+            "line": bucket["line"],
+            "states": bucket["states"],
+            "transitions": transitions,
+            "legacy_state_table": False,
+        })
+
+    for trans in (item for bucket in transitions_by_object.values() for item in bucket):
+        for ref in trans.get("from_states", []) + trans.get("to_states", []):
+            owners = enum_states.get(ref, {})
+            for owner in owners:
+                if owner != trans.get("object"):
+                    continue
+                errors.append({
+                    "code": "enum_object_in_transition",
+                    "message": f"仅枚举对象“{owner}”的状态“{ref}”出现在流转表中",
+                    "line": trans["line"],
+                    "object": owner,
+                    "state": ref,
+                })
+
+    machines.extend(_extract_legacy_state_machines(legacy_tables, headings))
+    return machines, errors
 
 
 def _extract_states(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -992,9 +1303,153 @@ def compile_index(project_root: Path, require_current_format: bool = False) -> d
             merged["errors"].append({"code": "parse_error", "message": f"{rel}: {exc}", "file_id": fid})
             continue
         _merge_parsed(merged, parsed, fid, rel)
+    _validate_contract_fields(project_root, merged, files)
     merged["summary"]["files"] = len(id_seen)
     merged["summary"]["errors"] = len(merged["errors"])
     return merged
+
+
+def _iter_markdown_tables(content: str) -> list[dict[str, Any]]:
+    lines = content.splitlines()
+    tables: list[dict[str, Any]] = []
+    idx = 0
+    while idx < len(lines):
+        raw = lines[idx].strip()
+        if not (raw.startswith("|") and raw.endswith("|")):
+            idx += 1
+            continue
+        start = idx + 1
+        block = [raw]
+        idx += 1
+        while idx < len(lines) and lines[idx].strip().startswith("|") and lines[idx].strip().endswith("|"):
+            block.append(lines[idx].strip())
+            idx += 1
+        if len(block) < 3:
+            continue
+        headers = _split_table_row(block[0])
+        separator = _split_table_row(block[1])
+        if not headers or not _is_table_separator(separator) or len(separator) != len(headers):
+            continue
+        rows = [_split_table_row(line) for line in block[2:]]
+        tables.append({"line": start, "headers": headers, "rows": rows})
+    return tables
+
+
+def _module_key(entry: dict[str, Any]) -> str | None:
+    module = entry.get("module")
+    if isinstance(module, str) and module.strip():
+        return module.strip()
+    path = entry.get("path")
+    if isinstance(path, str) and path.strip():
+        return Path(path).name.removesuffix(".md")
+    return None
+
+
+def _resolve_contract_module(name: str, module_entries: list[dict[str, Any]]) -> str | None:
+    for entry in module_entries:
+        module = entry.get("module")
+        if isinstance(module, str) and module.strip() == name:
+            return _module_key(entry)
+    for entry in module_entries:
+        path = entry.get("path")
+        if isinstance(path, str) and Path(path).name.removesuffix(".md") == name:
+            return _module_key(entry)
+    return None
+
+
+def _validate_contract_fields(project_root: Path, merged: dict[str, Any], files: list[Any]) -> None:
+    """校验跨模块契约的「传递字段清单」在上下游模块字段中双侧同名。
+
+    单模块项目没有契约文件时直接跳过；旧契约没有「传递字段清单」列时只在诊断中提示，
+    不报新增 error。
+    """
+    module_entries = [
+        entry for entry in files
+        if isinstance(entry, dict) and entry.get("type") == "module" and isinstance(entry.get("path"), str)
+    ]
+    if not module_entries:
+        return
+    module_fields: dict[str, set[str]] = {}
+    path_to_key: dict[str, str] = {}
+    for entry in module_entries:
+        key = _module_key(entry)
+        path = entry.get("path")
+        if key:
+            module_fields.setdefault(key, set())
+            path_to_key[str(path)] = key
+    for field in merged.get("fields", []):
+        if not isinstance(field, dict):
+            continue
+        key = path_to_key.get(str(field.get("source_path", "")))
+        name = field.get("name")
+        if key and isinstance(name, str) and name.strip():
+            module_fields[key].add(name.strip())
+
+    for entry in files:
+        if not isinstance(entry, dict) or entry.get("type") != "contract":
+            continue
+        rel = entry.get("path")
+        if not isinstance(rel, str):
+            continue
+        contract_path = project_root / DESIGN_ROOT / rel
+        if not contract_path.is_file():
+            continue
+        try:
+            content = contract_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for table in _iter_markdown_tables(content):
+            headers = table["headers"]
+            if not (_header_has(headers, "上游模块") and _header_has(headers, "下游模块")):
+                continue
+            if not _header_has(headers, "传递字段清单"):
+                continue
+            for row in table["rows"]:
+                upstream = _table_cell(headers, row, "上游模块")
+                downstream = _table_cell(headers, row, "下游模块")
+                raw_fields = _table_cell(headers, row, "传递字段清单")
+                field_names = [
+                    token.strip()
+                    for token in re.split(r"[、,，]", raw_fields)
+                    if token.strip() and token.strip() not in {"—", "-", "无"}
+                ]
+                if not field_names:
+                    continue
+                resolved_up = _resolve_contract_module(upstream, module_entries) if upstream else None
+                resolved_down = _resolve_contract_module(downstream, module_entries) if downstream else None
+                if resolved_up is None:
+                    merged["errors"].append({
+                        "code": "contract_module_unknown",
+                        "message": f"契约“{rel}”的上游模块“{upstream}”不在设计集清单的模块中",
+                        "contract_file": rel,
+                        "module": upstream,
+                        "side": "上游",
+                    })
+                if resolved_down is None:
+                    merged["errors"].append({
+                        "code": "contract_module_unknown",
+                        "message": f"契约“{rel}”的下游模块“{downstream}”不在设计集清单的模块中",
+                        "contract_file": rel,
+                        "module": downstream,
+                        "side": "下游",
+                    })
+                if resolved_up is None or resolved_down is None:
+                    continue
+                up_fields = module_fields.get(resolved_up, set())
+                down_fields = module_fields.get(resolved_down, set())
+                for field_name in field_names:
+                    missing_up = field_name not in up_fields
+                    missing_down = field_name not in down_fields
+                    if not (missing_up or missing_down):
+                        continue
+                    missing_side = "两侧" if missing_up and missing_down else ("上游" if missing_up else "下游")
+                    merged["errors"].append({
+                        "code": "contract_field_missing",
+                        "message": f"契约“{rel}”的传递字段“{field_name}”在{missing_side}模块字段中不存在",
+                        "contract_file": rel,
+                        "field": field_name,
+                        "missing_side": missing_side,
+                    })
 
 
 def _merge_parsed(merged: dict[str, Any], parsed: dict[str, Any], fid: str, rel: str) -> None:
@@ -1051,6 +1506,10 @@ def _parse_nonmodule(content: str, digest: str, ftype: str) -> dict[str, Any]:
     标题结构可被地图引用检查和章节导航使用。
     """
     headings = _split_heading_lines(content)
+    state_machines: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    if ftype in ("system", "contract"):
+        state_machines, errors = _extract_state_machines(content)
     return {
         "schema_version": SCHEMA_VERSION,
         "file_sha256": digest,
@@ -1059,8 +1518,8 @@ def _parse_nonmodule(content: str, digest: str, ftype: str) -> dict[str, Any]:
         "fields": [],
         "operations": [],
         "states": [],
-        "state_machines": _extract_state_machines(content) if ftype in ("system", "contract") else [],
-        "errors": [],
+        "state_machines": state_machines,
+        "errors": errors,
         "headings": [
             {"level": h["level"], "title": h["title"], "line": h["line"]}
             for h in headings
@@ -1207,6 +1666,38 @@ def _extraction_diagnostics(project_root: Path, data: dict[str, Any]) -> list[di
             "message": (f"清单含 {len(typed)} 个非 map 正式文件，但未提取到任何页面/区块/字段/操作实体；"
                         f"请确认这些文件是否符合当前 Design 模板结构"),
         })
+    legacy_machines = [
+        machine for machine in data.get("state_machines", [])
+        if isinstance(machine, dict) and machine.get("legacy_state_table")
+    ]
+    if legacy_machines:
+        diagnostics.append({
+            "code": "legacy_state_table",
+            "message": f"检测到 {len(legacy_machines)} 个旧六列状态机，已兼容解析；建议升级到 8 列状态清单 + 7 列流转表",
+            "entities": [str(machine.get("entity", "")) for machine in legacy_machines],
+        })
+    contract_entries = [e for e in typed if e.get("type") == "contract"]
+    for entry in contract_entries:
+        rel = entry.get("path")
+        if not isinstance(rel, str):
+            continue
+        path = (project_root / DESIGN_ROOT / rel).resolve()
+        if not path.is_file():
+            continue
+        try:
+            content = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        tables = [
+            table for table in _iter_markdown_tables(content)
+            if _header_has(table["headers"], "上游模块") and _header_has(table["headers"], "下游模块")
+        ]
+        if tables and not any(_header_has(table["headers"], "传递字段清单") for table in tables):
+            diagnostics.append({
+                "code": "legacy_contract_table",
+                "message": f"契约“{rel}”仍是旧表头，缺少「传递字段清单」列，已跳过跨模块字段校验",
+                "contract_file": rel,
+            })
     return diagnostics
 
 

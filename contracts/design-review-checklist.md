@@ -5,6 +5,8 @@
 > 规则类型、验证包格式、`expected_source` 取值和独立性等级以 [规则验证包与预期来源规范](../references/verification-and-oracle.md) 为唯一权威定义，本文件只登记检查项，不复制定义。
 >
 > 当前 Design 的主要读者是产品经理。Design 正文是 PRD 和 Prototype 的唯一产品事实源。页面、区块、字段和操作按业务复杂度选择表达格式（复杂场景推荐八列/十列表格，简单场景使用紧凑清单或结构化段落），固定标题、八列表格和十列表格不再是所有新 Design 的默认硬门槛；只有格式造成事实遗漏、歧义或下游无法承接时才判定问题。旧版宽表和 metadata 只作为兼容材料，不构成当前产品事实源。
+>
+> 状态机例外：完整模式且有状态流转的对象必须按 [状态定义格式](../references/design-state-format.md) 写 8 列状态清单 + 7 列流转表；简单模式和 `仅枚举` 对象允许紧凑表达。Review 不因未使用宽表自动判错，但完整模式下有状态流转对象缺 8+7 或结构闭环时按 P1 判定。
 
 ## 检查项映射
 
@@ -18,8 +20,8 @@
 | 6a. 对象没有无依据拆分 | 某对象、动作、状态或页面不满足对象必要性的独立条件，却被写成独立实体、独立确认动作或新填报流程；或汇总、报表被写成新数据而非已有记录的聚合；或模型与用户原话、材料不一致（用户没说的拆分、合并、实体或动作被写成确定事实） | [Design 业务闭环规则](../references/design-business-closure.md) 2.1 | P1 | `consistency` / 业务模型 |
 | 6. 对象、规则和状态互相解释 | 核心对象关系、生命周期、规则、状态或责任之间存在断链 | [Design 分析协议](../references/design-analysis-protocol.md)；[Design 质量标准](../references/design-quality-rubric.md) | P1 | `consistency` / 业务模型 |
 | 6b. 对象卡与页面归属完整 | 独立对象没有对象卡；对象卡与状态机名称不一致；页面清单或页面区块没有所属对象，导致 PRD 仍需自行拆对象或反查页面 | [Design 写作规则](../references/design-writing.md)；[Design 业务闭环规则](../references/design-business-closure.md) 2.1 | P1 | `consistency` / 业务模型或页面位置 |
-| 7. 状态机结构闭环 | 非终态无出路、非初始态无入路、回退目标非法或迁移含义不明确 | [状态定义格式](../references/design-state-format.md) | P1 | `content` / 状态位置 |
-| 8. 状态条件和副作用完整 | 缺触发角色、前置条件、可逆性、限制条件、数据变化或异常处理 | [状态定义格式](../references/design-state-format.md) | P1 | `content` / 状态迁移 |
+| 7. 状态机结构闭环 | 完整模式有状态流转对象未用 8 列状态清单 + 7 列流转表，或非终态无出路、非初始态无入路、终态有出边、回退目标非法、仅枚举对象进入流转、迁移含义不明确 | [状态定义格式](../references/design-state-format.md) | P1 | `content` / 状态位置 |
+| 8. 状态条件和副作用完整 | 缺执行角色、前置条件、可逆性、副作用、失败承接对象或异常处理；流转行副作用没有进入样例标准答案 | [状态定义格式](../references/design-state-format.md)；[规则验证包与预期来源规范](../references/verification-and-oracle.md) | P1 | `content` / 状态迁移 |
 | 9. 权限和数据范围可执行 | 只有角色列表，没有可见范围、可执行动作、字段例外或敏感操作限制 | [Design 写作规则](../references/design-writing.md) | P1 | `content` / 权限与数据范围 |
 | 10. 页面核心属性完整 | 页面缺少页面必填属性（清单以 `design-index.py` 的 `REQUIRED_ATTRIBUTES` 为唯一落点，含目的、适用角色、进入条件、数据范围、主要状态），导致无法判断使用边界；不适用属性合理省略不判错 | [Design 模块模板](../templates/design-module.md)；[设计地图模板](../templates/design-map.md)；[Design 写作规则](../references/design-writing.md) | P1 | `structure` / 页面位置 |
 | 11. 区块按用户任务组织 | 区块按数据库表、接口或技术模块拆分，或区块没有明确目的 | [Design 写作规则](../references/design-writing.md) | P2 | `content` / 区块位置 |

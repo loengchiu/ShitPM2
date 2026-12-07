@@ -21,6 +21,7 @@ EXCLUDED_DIRS = {".pages-upload", "dist", "node_modules", "prototype-p0", "vendo
 FIXTURE_SOURCE_PREFIXES = ("modules/demo/",)
 CLASSIFICATION_TYPES = ("deterministic_conflicts",)
 MANUAL_ANCHOR_RE = re.compile(r"(?<![A-Za-z0-9_-])(data-(?:page|field|operation|state))\s*=")
+GENERIC_ACTION_LABELS = {"查询", "重置", "返回", "取消", "保存", "查看", "新建", "编辑", "导出"}
 
 
 def _empty_classification() -> dict[str, list[dict[str, Any]]]:
@@ -496,6 +497,191 @@ def _expected_sets(index: dict[str, Any]) -> dict[str, set[str]]:
     return {"page": pages, "state": states, "operation": operations}
 
 
+def _manifest_module_map(manifest: dict[str, Any]) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    for entry in manifest.get("files", []):
+        if not isinstance(entry, dict):
+            continue
+        fid = entry.get("id")
+        module = entry.get("module")
+        if isinstance(fid, str) and isinstance(module, str) and module.strip():
+            mapping[fid] = module.strip()
+    return mapping
+
+
+def _machine_module(machine: dict[str, Any], module_map: dict[str, str]) -> str | None:
+    module = module_map.get(str(machine.get("source_file_id", "")))
+    if module:
+        return module
+    path = str(machine.get("source_path", ""))
+    parts = Path(path).parts
+    if "模块设计" in parts:
+        idx = parts.index("模块设计")
+        if idx + 1 < len(parts):
+            return parts[idx + 1]
+    return None
+
+
+def _state_machine_objects(
+    index: dict[str, Any],
+    module_map: dict[str, str],
+) -> tuple[dict[str, list[dict[str, Any]]], bool]:
+    objects: dict[str, list[dict[str, Any]]] = {}
+    has_current = False
+    for machine in index.get("state_machines", []):
+        if not isinstance(machine, dict):
+            continue
+        entity = str(machine.get("entity", "")).strip()
+        if not entity:
+            continue
+        record = dict(machine)
+        record["module"] = _machine_module(machine, module_map)
+        bucket = objects.setdefault(entity, [])
+        existing = next((item for item in bucket if item.get("module") == record.get("module")), None)
+        if existing is None:
+            bucket.append(record)
+        else:
+            existing["states"] = list(existing.get("states", [])) + list(record.get("states", []))
+            existing["transitions"] = list(existing.get("transitions", [])) + list(record.get("transitions", []))
+            existing["legacy_state_table"] = bool(existing.get("legacy_state_table")) and bool(record.get("legacy_state_table"))
+        if not machine.get("legacy_state_table"):
+            has_current = True
+    return objects, has_current
+
+
+def _match_workflow_object(
+    flow_key: str,
+    flow_def: dict[str, Any],
+    objects: dict[str, list[dict[str, Any]]],
+    has_current: bool,
+    workflow_rel: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    conflicts: list[dict[str, Any]] = []
+    label = flow_def.get("label")
+    label_text = label.strip() if isinstance(label, str) and label.strip() else ""
+    module = flow_def.get("module")
+    module_text = module.strip() if isinstance(module, str) and module.strip() else ""
+    if not label_text:
+        if has_current:
+            conflicts.append(_item(
+                "workflow_object_unmapped",
+                f"workflow.js 流程“{flow_key}”缺少 label，无法映射 Design 所属对象",
+                entity_type="state_machine",
+                name=flow_key,
+                source=workflow_rel,
+                extra={"flow": flow_key, "label": None},
+            ))
+        return [], conflicts
+    candidates = objects.get(label_text, [])
+    if module_text:
+        candidates = [item for item in candidates if item.get("module") == module_text]
+    if not candidates:
+        if not has_current:
+            return [], conflicts
+        conflicts.append(_item(
+            "workflow_object_unmapped",
+            f"workflow.js 流程“{flow_key}”的 label“{label_text}”找不到对应 Design 对象",
+            entity_type="state_machine",
+            name=label_text,
+            source=workflow_rel,
+            extra={"flow": flow_key, "label": label_text, "module": module_text or None},
+        ))
+        return [], conflicts
+    modules = {item.get("module") for item in candidates}
+    if len(candidates) > 1 and (not module_text or len(modules) > 1):
+        conflicts.append(_item(
+            "workflow_object_ambiguous",
+            f"workflow.js 流程“{flow_key}”的 label“{label_text}”匹配多个 Design 对象，需用 module 消歧",
+            entity_type="state_machine",
+            name=label_text,
+            source=workflow_rel,
+            extra={
+                "flow": flow_key,
+                "label": label_text,
+                "candidates": sorted(str(item.get("module") or "") for item in candidates),
+            },
+        ))
+        return [], conflicts
+    return candidates, conflicts
+
+
+def _verbatim_state_key_conflicts(
+    flow_key: str,
+    flow_def: dict[str, Any],
+    machine: dict[str, Any],
+    workflow_rel: str,
+) -> list[dict[str, Any]]:
+    conflicts: list[dict[str, Any]] = []
+    states_map = flow_def.get("states") if isinstance(flow_def.get("states"), dict) else {}
+    expected_keys = {
+        str(state.get("key", "")).strip()
+        for state in machine.get("states", [])
+        if isinstance(state, dict) and str(state.get("key", "")).strip()
+    }
+    actual_keys = {str(key) for key in states_map}
+    for key in sorted(expected_keys - actual_keys):
+        conflicts.append(_item(
+            "state_key_mismatch",
+            f"workflow.js 流程“{flow_key}”缺少 Design 英文键“{key}”",
+            entity_type="state",
+            name=key,
+            source=workflow_rel,
+            extra={"flow": flow_key, "state_key": key, "expected_key": key},
+        ))
+    for key in sorted(actual_keys - expected_keys):
+        conflicts.append(_item(
+            "state_key_mismatch",
+            f"workflow.js 流程“{flow_key}”的状态键“{key}”不是 Design 英文键",
+            entity_type="state",
+            name=key,
+            source=workflow_rel,
+            extra={"flow": flow_key, "state_key": key, "expected_key": None},
+        ))
+    return conflicts
+
+
+def _verbatim_action_label_conflicts(
+    flow_key: str,
+    flow_def: dict[str, Any],
+    machine: dict[str, Any],
+    workflow_rel: str,
+) -> list[dict[str, Any]]:
+    conflicts: list[dict[str, Any]] = []
+    expected_labels = {
+        str(trans.get("trigger", "")).strip()
+        for trans in machine.get("transitions", [])
+        if isinstance(trans, dict) and str(trans.get("trigger", "")).strip()
+    }
+    actions = flow_def.get("actions") or []
+    if not isinstance(actions, list):
+        return conflicts
+    for action in actions:
+        if not isinstance(action, dict) or "next" not in action:
+            continue
+        label = action.get("label")
+        operation = action.get("operation")
+        label_text = label.strip() if isinstance(label, str) else ""
+        operation_text = operation.strip() if isinstance(operation, str) else ""
+        if label_text in GENERIC_ACTION_LABELS or operation_text in GENERIC_ACTION_LABELS:
+            continue
+        if label_text in expected_labels:
+            continue
+        conflicts.append(_item(
+            "action_label_mismatch",
+            f"workflow.js 动作“{label_text or action.get('key')}”与 Design 流转动作名不一致",
+            entity_type="operation",
+            name=label_text or str(action.get("key") or ""),
+            source=workflow_rel,
+            extra={
+                "flow": flow_key,
+                "action_key": action.get("key"),
+                "label": label_text,
+                "expected_label": sorted(expected_labels),
+            },
+        ))
+    return conflicts
+
+
 def _is_fixture_route(route: dict[str, Any], fixture_files: list[str]) -> bool:
     component = route.get("component")
     if not component:
@@ -527,7 +713,7 @@ def _run(root: Path, prototype_src: Path | None = None, design_manifest: Path | 
         _fatal(f"设计集清单不存在: {manifest_path}", source)
         return {}, 2
     try:
-        json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+        manifest_data = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         _fatal(f"设计集清单无法解析: {manifest_path}: {exc}", source)
         return {}, 2
@@ -551,6 +737,8 @@ def _run(root: Path, prototype_src: Path | None = None, design_manifest: Path | 
 
     source["fixture_files"] = fixture_files
     expected = _expected_sets(index)
+    module_map = _manifest_module_map(manifest_data if isinstance(manifest_data, dict) else {})
+    objects, has_current_machines = _state_machine_objects(index, module_map)
     classification = _empty_classification()
     classification["deterministic_conflicts"].extend(_find_manual_dom_anchors(proto_src, root))
     fixture_routes: list[str] = []
@@ -587,6 +775,19 @@ def _run(root: Path, prototype_src: Path | None = None, design_manifest: Path | 
         for flow_key, flow_def in workflows.items():
             if not isinstance(flow_def, dict):
                 continue
+            matched_machines, object_conflicts = _match_workflow_object(
+                flow_key, flow_def, objects, has_current_machines, workflow_rel
+            )
+            classification["deterministic_conflicts"].extend(object_conflicts)
+            current_machines = [item for item in matched_machines if not item.get("legacy_state_table")]
+            if current_machines:
+                for machine in current_machines:
+                    classification["deterministic_conflicts"].extend(
+                        _verbatim_state_key_conflicts(flow_key, flow_def, machine, workflow_rel)
+                    )
+                    classification["deterministic_conflicts"].extend(
+                        _verbatim_action_label_conflicts(flow_key, flow_def, machine, workflow_rel)
+                    )
             states_map = flow_def.get("states")
             if states_map is None:
                 states_map = {}

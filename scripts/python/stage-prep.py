@@ -386,6 +386,15 @@ def _extract_states_from_tables(tables, headings, stage, counter):
 
     for table in tables:
         headers = table["headers"]
+        # 8+7 新格式只走 design-index 主路径；legacy 路径解析不到会让 PRD 状态对比静默空状态假通过，
+        # 因此这里必须显式拒绝，不能 continue 跳过。
+        if (
+            all(any(name in header for header in headers) for name in ("英文键", "所属对象", "生命周期类型", "是否终态"))
+            or all(any(name in header for header in headers) for name in ("动作名", "前置状态", "目标状态", "失败与逆向"))
+        ):
+            raise ValueError(
+                "unsupported_legacy_state_format: 检测到 8+7 列状态表，--legacy 旧路径不支持，请改走主路径 design-index"
+            )
         from_idx = _find_header_index(headers, ["状态"])
         operator_idx = _find_header_index(headers, ["操作人"])
         trigger_idx = _find_header_index(headers, ["触发动作"])

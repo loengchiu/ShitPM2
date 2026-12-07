@@ -21,7 +21,17 @@ import re
 import sys
 from dataclasses import dataclass, asdict
 from pathlib import Path
-from shared_md import find_stable_id_leaks, load_json
+from shared_md import (
+    build_alias_map,
+    find_named_heading_ranges,
+    find_stable_id_leaks,
+    is_glossary_table,
+    load_design_manifest,
+    load_json,
+    parse_glossary_terms,
+    parse_headings,
+    strip_code_blocks,
+)
 
 
 @dataclass
@@ -292,6 +302,124 @@ def check_heading_level_jumps(lines: list) -> list:
     return issues
 
 
+def _excluded_glossary_ranges(content: str) -> list:
+    """术语定义章节的行区间，用于避免把术语表自身当正文扫描。"""
+    headings = parse_headings(content)
+    return find_named_heading_ranges(
+        headings,
+        ("术语表", "术语定义", "术语说明", "名词说明", "模块术语表"),
+    )
+
+
+def _glossary_table_lines(content: str) -> set[int]:
+    """术语表整表的行号，避免术语表数据行被当正文扫描。"""
+    lines = content.split("\n")
+    fences = _fence_lines(lines)
+    rows: set[int] = set()
+    index = 0
+    while index < len(lines):
+        if fences[index] or not lines[index].strip().startswith("|"):
+            index += 1
+            continue
+        start = index
+        block = []
+        while index < len(lines) and not fences[index] and lines[index].strip().startswith("|"):
+            block.append(lines[index])
+            index += 1
+        if len(block) < 3:
+            continue
+        headers = [cell.strip() for cell in block[0].strip().strip("|").split("|")]
+        if not is_glossary_table(headers):
+            continue
+        rows.update(range(start + 1, start + len(block) + 1))
+    return rows
+
+
+def _in_ranges(line_no: int, ranges: list) -> bool:
+    for start, end, _level in ranges:
+        if start <= line_no and (end is None or line_no < end):
+            return True
+    return False
+
+
+def _fence_lines(lines: list) -> list:
+    flags = []
+    in_fence = False
+    for line in lines:
+        if line.strip().startswith("```"):
+            flags.append(True)
+            in_fence = not in_fence
+            continue
+        flags.append(in_fence)
+    return flags
+
+
+def _load_project_glossary(project_root: str | None) -> tuple[dict, list]:
+    """读取设计集清单登记的 system/module 文件术语表 → (alias_map, conflicts)。"""
+    if not project_root:
+        return {}, []
+    manifest, files, error = load_design_manifest(project_root)
+    if error or not files:
+        return {}, []
+    terms = []
+    for entry in files:
+        if not isinstance(entry, dict) or entry.get("type") not in ("system", "module"):
+            continue
+        rel = entry.get("path")
+        if not isinstance(rel, str):
+            continue
+        path = Path(project_root) / "output" / "design" / rel
+        if not path.is_file():
+            continue
+        try:
+            content = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        terms.extend(parse_glossary_terms(content))
+    return build_alias_map(terms)
+
+
+def check_avoid_aliases(content: str, alias_map: dict, conflicts: list) -> list:
+    """STYLE017: PRD 正文命中术语表禁用别名；别名冲突单独报 avoid_alias_conflict。"""
+    issues = []
+    for conflict in conflicts:
+        alias = conflict.get("alias", "")
+        canonicals = conflict.get("canonicals", [])
+        issues.append(Issue(
+            code="avoid_alias_conflict",
+            severity="error",
+            line=1,
+            message=f"术语别名冲突：{alias} 同时指向 {'、'.join(canonicals)}",
+            suggestion="每个别名只能指向一个规范词；别名不得与另一规范词同名",
+        ))
+    if not alias_map:
+        return issues
+    lines = content.split("\n")
+    fences = _fence_lines(lines)
+    excluded = _excluded_glossary_ranges(content)
+    glossary_rows = _glossary_table_lines(content)
+    for index, line in enumerate(lines, 1):
+        if fences[index - 1] or index in glossary_rows or _in_ranges(index, excluded):
+            continue
+        stripped = line.lstrip()
+        if stripped.startswith(">"):
+            continue
+        if stripped.startswith("|") and "禁用别名" in stripped:
+            continue
+        for alias, canonical in alias_map.items():
+            if not alias or alias == canonical:
+                continue
+            for match in re.finditer(re.escape(alias), line):
+                issues.append(Issue(
+                    code="STYLE017",
+                    severity="error",
+                    line=index,
+                    message=f"禁用别名“{alias}”出现在正文，应使用规范词“{canonical}”",
+                    suggestion=f"将“{alias}”改为“{canonical}”；如属引用原文，改为引用块并保留来源",
+                ))
+    return issues
+
+
 ALL_CHECKS = [
     check_duplicate_page_ids,
     check_cross_section_refs,
@@ -310,6 +438,13 @@ def run_lint(content: str) -> list:
     for check_fn in ALL_CHECKS:
         all_issues.extend(check_fn(lines))
     return all_issues
+
+
+def run_lint_with_project(content: str, project_root: str | None = None) -> list:
+    issues = run_lint(content)
+    alias_map, conflicts = _load_project_glossary(project_root)
+    issues.extend(check_avoid_aliases(content, alias_map, conflicts))
+    return issues
 
 
 def format_text(issues: list) -> str:
@@ -347,6 +482,7 @@ def main():
     parser.add_argument("prd_file", help="PRD 文件路径")
     parser.add_argument("--format", choices=["text", "json"], default="text", help="输出格式（默认 text）")
     parser.add_argument("--output", type=Path, default=None, help="将 JSON 结果写入指定路径")
+    parser.add_argument("--project-root", default=None, help="项目根目录；提供时读取 Design 术语表检查禁用别名")
     args = parser.parse_args()
 
     prd_path = Path(args.prd_file).resolve()
@@ -357,7 +493,7 @@ def main():
     with open(prd_path, encoding="utf-8") as f:
         content = f.read()
 
-    issues = run_lint(content)
+    issues = run_lint_with_project(content, args.project_root)
     json_output = format_json(issues)
 
     if args.output:

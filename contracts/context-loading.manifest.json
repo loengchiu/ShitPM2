@@ -13,6 +13,7 @@
           "purpose": "需求事实形成、材料详细保留、问答写回和高影响未知处理",
           "sections": [
             "align-writing-core",
+            "align-writing-bounded",
             "align-writing-detail",
             "align-template"
           ]
@@ -43,6 +44,7 @@
           "purpose": "阶段职责、事实源、停止条件和输出边界",
           "sections": [
             "design-analysis-core",
+            "design-data-field-entry",
             "design-analysis-boundary",
             "design-methodology-boundary",
             "design-fact-contract",
@@ -68,6 +70,7 @@
               "design-card-flow"
             ],
             "state": [
+              "design-state-model",
               "design-state-example",
               "design-card-state",
               "design-state-snapshot"
@@ -80,7 +83,8 @@
               "design-card-fields-placement"
             ],
             "permissions": [
-              "design-card-permissions"
+              "design-card-permissions",
+              "design-writing-permissions-rules"
             ],
             "cross-system": [
               "design-card-cross-layer"
@@ -96,6 +100,7 @@
             "design-writing-common-errors",
             "design-writing-structure",
             "design-writing-inference",
+            "design-writing-permissions-rules",
             "design-writing-final",
             "design-writing-self-check",
             "design-verification-self-review-boundary",
@@ -187,6 +192,11 @@
       "source": "references/design-analysis-protocol.md",
       "selector": "marker"
     },
+    "design-data-field-entry": {
+      "stage": "design",
+      "source": "references/design-analysis-protocol.md",
+      "selector": "marker"
+    },
     "design-mode-simple": {
       "stage": "design",
       "source": "references/design-analysis-protocol.md",
@@ -251,12 +261,24 @@
       "source": "references/design-writing.md",
       "selector": "marker"
     },
+    "design-writing-permissions-rules": {
+      "stage": "design",
+      "source": "references/design-writing.md",
+      "selector": "marker",
+      "shared": true,
+      "reuse_note": "权限专项卡和 design-writing pack 都需要同一份权限三项必答；装载结果按章节 ID 去重。"
+    },
     "design-writing-final": {
       "stage": "design",
       "source": "references/design-writing.md",
       "selector": "marker"
     },
     "design-state-example": {
+      "stage": "design",
+      "source": "references/design-state-format.md",
+      "selector": "marker"
+    },
+    "design-state-model": {
       "stage": "design",
       "source": "references/design-state-format.md",
       "selector": "marker"
@@ -327,6 +349,11 @@
       "selector": "marker"
     },
     "align-writing-core": {
+      "stage": "align",
+      "source": "references/align-writing.md",
+      "selector": "marker"
+    },
+    "align-writing-bounded": {
       "stage": "align",
       "source": "references/align-writing.md",
       "selector": "marker"

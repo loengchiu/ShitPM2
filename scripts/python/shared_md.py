@@ -323,3 +323,100 @@ def find_named_heading_ranges(headings: list, target_names: tuple) -> list:
             ranges.append((start, end, h["level"]))
     return ranges
 
+
+# ── 术语表解析（F-4）────────────────────────────────────────
+
+GLOSSARY_HEADERS = ("规范词", "一句话定义", "禁用别名")
+
+
+def _clean_glossary_cell(value: str) -> str:
+    return re.sub(r"[`*_]", "", value or "").strip()
+
+
+def is_glossary_table(headers: list) -> bool:
+    """判断表头是否为「规范词 | 一句话定义 | 禁用别名」术语表。"""
+    cleaned = [_clean_glossary_cell(header) for header in headers]
+    return all(name in cleaned for name in GLOSSARY_HEADERS)
+
+
+def parse_glossary_terms(content: str) -> list:
+    """解析 Markdown 文本中的术语表 → [{canonical, definition, avoid, line}, ...]。
+
+    只认三列表头；`禁用别名` 多个别名用 `、`/`,`/`，`/`;` 分隔。
+    旧英文列头不再识别。
+    """
+    lines = content.split("\n")
+    fences = _fence_flags(lines)
+    terms = []
+    i = 0
+    while i < len(lines):
+        if fences[i] or not lines[i].strip().startswith("|"):
+            i += 1
+            continue
+        block = []
+        start = i
+        while i < len(lines) and not fences[i] and lines[i].strip().startswith("|"):
+            block.append(lines[i].strip())
+            i += 1
+        if len(block) < 3:
+            continue
+        headers = [cell.strip() for cell in block[0].strip("|").split("|")]
+        separator = [cell.strip() for cell in block[1].strip("|").split("|")]
+        if not is_glossary_table(headers):
+            continue
+        if not all(re.fullmatch(r":?-{3,}:?", cell.replace(" ", "")) for cell in separator):
+            continue
+        canonical_idx = next(idx for idx, name in enumerate(headers) if _clean_glossary_cell(name) == "规范词")
+        definition_idx = next(idx for idx, name in enumerate(headers) if _clean_glossary_cell(name) == "一句话定义")
+        avoid_idx = next(idx for idx, name in enumerate(headers) if _clean_glossary_cell(name) == "禁用别名")
+        for row_index, row_line in enumerate(block[2:], start + 3):
+            cells = [cell.strip() for cell in row_line.strip("|").split("|")]
+            if canonical_idx >= len(cells):
+                continue
+            canonical = _clean_glossary_cell(cells[canonical_idx])
+            if not canonical:
+                continue
+            definition = _clean_glossary_cell(cells[definition_idx]) if definition_idx < len(cells) else ""
+            raw_avoid = cells[avoid_idx] if avoid_idx < len(cells) else ""
+            avoid = [
+                _clean_glossary_cell(token)
+                for token in re.split(r"[、,，;；]", raw_avoid)
+                if _clean_glossary_cell(token)
+            ]
+            terms.append({
+                "canonical": canonical,
+                "definition": definition,
+                "avoid": avoid,
+                "line": row_index,
+            })
+    return terms
+
+
+def build_alias_map(terms: list) -> tuple[dict, list]:
+    """把术语表合并成别名映射，返回 (alias_map, conflicts)。
+
+    alias_map: {别名: 规范词}
+    conflicts: [{alias, canonicals}]，同一别名指向多个规范词或别名等于另一规范词。
+    """
+    alias_to_canonicals: dict[str, set[str]] = {}
+    canonicals = {term["canonical"] for term in terms if term.get("canonical")}
+    for term in terms:
+        canonical = term.get("canonical")
+        if not canonical:
+            continue
+        for alias in term.get("avoid", []):
+            alias_to_canonicals.setdefault(alias, set()).add(canonical)
+    conflicts = []
+    for alias, targets in alias_to_canonicals.items():
+        if alias in canonicals:
+            conflicts.append({"alias": alias, "canonicals": sorted(targets | {alias})})
+            continue
+        if len(targets) > 1:
+            conflicts.append({"alias": alias, "canonicals": sorted(targets)})
+    alias_map = {
+        alias: next(iter(targets))
+        for alias, targets in alias_to_canonicals.items()
+        if len(targets) == 1 and alias not in canonicals
+    }
+    return alias_map, conflicts
+

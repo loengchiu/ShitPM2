@@ -1,4 +1,13 @@
 // 状态机与动作权限：状态标签、颜色和流转按钮全部由此数据驱动，页面不写 if/else 按钮判断。
+//
+// 与 Design 的映射约定（详见 references/prototype-writing.md）：
+// - 每个 flow 的 label 等于 Design 的「所属对象」。同名对象跨模块时补可选 module 字段消歧，
+//   例如 module: '账单管理'。新 8+7 项目必须保证 label 在项目内唯一，或每个同名 flow 都写 module。
+// - states 的键逐字复用状态清单的「英文键」；actions[].label 逐字复用流转表的「动作名」。
+//   禁止把 bs_draft 缩写成 draft，也禁止把「提交确认」改写成「提交」。
+// - 通用界面动作（查询 / 重置 / 返回 / 取消 / 保存 / 查看 / 新建 / 编辑 / 导出）不属于状态机动作，
+//   不参与逐字校验。
+// - 同一对象的多个状态机合并成一个比较集合；一个 flow 只能映射一个对象，多个对象共用流程时拆成多个 flow。
 export const workflows = {
   bill: {
     label: '账单',

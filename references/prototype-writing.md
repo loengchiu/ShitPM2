@@ -11,6 +11,9 @@
   - `src/project.config.js`：`name` 为 Design 正式项目名（同步 `document.title` 与壳层 Brand，禁止「项目名称」「原型系统」）；`copyright` 保留页脚署名。
   - `src/routes.jsx`：登记 `{ path, title, component, menu, module, parent, icon, roles, pinned }`；`title` 与 Design 页面名逐字一致；一级页 `menu: true`，下钻内页 `menu: false`；保留 `path: '*'` 兜底；Design 无首页时不注册 `/`。
   - `src/workflow.js`：`states`（`{ label, tone }`）与 `actions`（`{ key, label, from, roles, primary, danger, confirm, disabledReason }`）逐条来自 Design；页面不写状态色映射与 `if/else` 按钮显隐。
+    - 每个 flow 的 `label` 等于 Design 的 `所属对象`。同一对象在多个模块出现同名时，用可选 `module` 字段写 Design 模块名消歧；新 8+7 项目必须保证 `label` 在项目内唯一或有 `module`。
+    - `states` 的键逐字复用状态清单的 `英文键`；`actions[].label` 逐字复用流转表的 `动作名`，禁止缩写、调换词序或省略括号说明。通用界面动作白名单为 `查询 / 重置 / 返回 / 取消 / 保存 / 查看 / 新建 / 编辑 / 导出`，这些动作不属于状态机动作，不参与逐字校验。
+    - 同一对象的多个状态机合并成一个比较集合；一个 flow 只能映射一个对象，多个对象共用流程时拆成多个 flow。
   - `src/shared/role.jsx`：`ROLES` 来自 Design；`useRole()` 直接返回角色对象。
 
 ## 页型 → 组件组合（常驻表，先查这里）

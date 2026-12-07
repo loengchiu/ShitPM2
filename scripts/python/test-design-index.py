@@ -683,6 +683,66 @@ class DesignIndexTests(unittest.TestCase):
         self.assertIsNone(error, f"旧格式必须继续降级可用: {error}")
         self.assertIsNotNone(index, "旧格式降级应返回索引")
 
+    def test_eight_plus_seven_state_tables_compile_with_full_fields(self):
+        design = VALID_DESIGN + """
+#### 状态机：订单状态
+| 状态名 | 英文键 | 所属对象 | 生命周期类型 | 初始状态 | 业务含义 | 可编辑性 | 是否终态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 待处理 | pending | 订单 | 单向 | 是 | 待处理 | 可编辑 | 否 |
+| 已完成 | done | 订单 | 单向 | 否 | 已完成 | 只读 | 是 |
+
+| 动作名 | 所属对象 | 前置状态 | 目标状态 | 执行角色 | 前置条件与副作用 | 失败与逆向 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 处理完成 | 订单 | 「待处理」 | 「已完成」 | 运营人员 | 记录完成时间 | 失败时回到「待处理」 |
+"""
+        self._replace_module(design)
+        code, output = self.run_cli("compile")
+        self.assertEqual(code, 0, output)
+        index = json.loads((self.root / ".workflow" / "runtime" / "context" / "design" / "index" / "design-index.json").read_text(encoding="utf-8"))
+        machine = next(m for m in index["state_machines"] if m["entity"] == "订单")
+        self.assertFalse(machine["legacy_state_table"])
+        states = {state["name"]: state for state in machine["states"]}
+        self.assertEqual(states["待处理"]["key"], "pending")
+        self.assertEqual(states["待处理"]["object"], "订单")
+        self.assertEqual(states["待处理"]["lifecycle"], "单向")
+        self.assertTrue(states["待处理"]["initial"])
+        self.assertFalse(states["待处理"]["terminal"])
+        self.assertEqual(states["待处理"]["editable"], "可编辑")
+
+    def test_cycle_without_terminal_compiles_without_new_errors(self):
+        design = """# 停车 模块设计
+
+### 页面：停车位列表
+目的：查看停车位
+角色：管理员
+进入条件：已登录
+数据范围：本场停车位
+主要状态：空闲、占用
+
+#### 区块：停车位信息
+目的：展示停车位
+
+##### 字段表
+| 字段名称 | 业务含义 | 字段来源 | 展示条件 | 输入与编辑规则 | 取值与默认规则 | 交互方式 | 校验与反馈 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 车位编号 | 车位编号 | 停车服务 | 始终展示 | 只读 | 默认空 | 文本展示 | 无 |
+
+#### 状态机：停车位状态
+| 状态名 | 英文键 | 所属对象 | 生命周期类型 | 初始状态 | 业务含义 | 可编辑性 | 是否终态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 空闲 | idle | 停车位 | 循环 | 是 | 空闲 | 可编辑 | 否 |
+| 占用 | occupied | 停车位 | 循环 | 否 | 已占用 | 只读 | 否 |
+
+| 动作名 | 所属对象 | 前置状态 | 目标状态 | 执行角色 | 前置条件与副作用 | 失败与逆向 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 入场 | 停车位 | 「空闲」 | 「占用」 | 系统 | 记录入场时间 | 失败时保持「空闲」 |
+| 离场 | 停车位 | 「占用」 | 「空闲」 | 系统 | 结算停车费 | 失败时保持「占用」 |
+"""
+        self._replace_module(design)
+        code, output = self.run_cli("compile")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(output["errors"], [])
+
     def _replace_module(self, content: str) -> None:
         module_path = self.root / "output" / "design" / "模块设计" / "订单" / "订单管理.md"
         module_path.write_text(content, encoding="utf-8")

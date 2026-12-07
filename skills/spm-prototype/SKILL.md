@@ -16,7 +16,7 @@ Prototype 是 Design 的直接下游，采用零构建 React 19 + shadcn/Radix +
 
 1. 只表达 Design 已定义的页面、字段、状态、角色、动作；不新增未定义事实。
 2. 数据范围、审批链、谁能删谁、跨组织可见、金额口径属于高影响，必须问用户，不得静默拍板；数据范围差异默认不额外渲染区域提示条，以角色切换实测数据差异为准。
-3. `src/workflow.js` 的状态、动作、角色逐条来自 Design 状态机；流转动作走 `FlowActions`（需先录入驳回原因或审核意见再执行的危险动作在 `workflow.js` 配 `confirm: false`），禁止用 URL `?mode=` 决定状态机或权限。
+3. `src/workflow.js` 的状态、动作、角色逐条来自 Design 状态机；流转动作走 `FlowActions`（需先录入驳回原因或审核意见再执行的危险动作在 `workflow.js` 配 `confirm: false`），禁止用 URL `?mode=` 决定状态机或权限。流程键映射按 `$BUNDLE/references/prototype-writing.md` 执行：`label` 等于 Design `所属对象`，同名对象跨模块用可选 `module` 消歧；`states` 键逐字复用英文键，`actions[].label` 逐字复用流转表动作名；通用界面动作白名单为 `查询 / 重置 / 返回 / 取消 / 保存 / 查看 / 新建 / 编辑 / 导出`，不参与逐字校验。
 4. 写页面前先按 `$BUNDLE/references/prototype-visual-craft.md`「页面设计判断」填四项（场景、骨架、区块分配、动作），再按 `$BUNDLE/references/prototype-page-types.md` 判断页型、挑选组件组合；`templates/prototype/examples/` 下的示例页只作组件组合参考，禁止整页复制为输出。查不到组件才翻 68 件基础件详表，组件名以 `src/shared/ui/manifest.js` 为准。详情页只读用 `DetailList`；审核类详情页用 `SplitWorkbench` 分主区、侧区，档案类详情页保持单列 `DetailList`；Modal/Drawer 内用 `DetailList card={false}` 与 `FormSection card={false}`；看板不下钻、图表不超过 4 个。
 5. 表格列声明 `valueType`（`money`/`number`/`percent`/`text`/`status`）并保留默认横向滚动防中文折行；空值传 `null`/`undefined`/`''`（不传 `'-'`）；单字段独立卡片用 `Form.Item field="..."` 省略重复 `label`；编辑未保存离页守卫用 `useDirtyGuard()`。
 6. 页面文案是业务用户在生产系统里看到的话（禁止公式、触发时机、后台说明、解释性括号或未定义 CSS 变量）；不可见规则交给 `spm-prototype-mark`。

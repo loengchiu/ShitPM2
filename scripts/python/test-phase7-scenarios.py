@@ -465,6 +465,25 @@ def run_scenario_f() -> dict:
     assert dead3 == [], f"终态不得被误报为死状态: {dead3}"
     results.append({"case": "F2-反例: 有「—」自有行的终态不误报", "status": "PASS", "evidence": "待审核 is_terminal=True，未进入 dead_states"})
 
+    current_state_doc = """# 模块设计：审批
+#### 状态机：审批状态
+| 状态名 | 英文键 | 所属对象 | 生命周期类型 | 初始状态 | 业务含义 | 可编辑性 | 是否终态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 草稿 | draft | 审批单 | 单向 | 是 | 编制中 | 可编辑 | 否 |
+| 已通过 | approved | 审批单 | 单向 | 否 | 审批完成 | 只读 | 是 |
+
+| 动作名 | 所属对象 | 前置状态 | 目标状态 | 执行角色 | 前置条件与副作用 | 失败与逆向 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 提交审批 | 审批单 | 「草稿」 | 「已通过」 | 经办人 | 记录提交时间 | 失败时回到「草稿」 |
+"""
+    try:
+        stage_prep.generate_design_metadata(current_state_doc, "design", ROOT)
+    except ValueError as exc:
+        assert "unsupported_legacy_state_format" in str(exc), str(exc)
+    else:
+        raise AssertionError("8+7 状态表走 legacy 提取路径必须显式报错")
+    results.append({"case": "F3: 8+7 状态表走 legacy 报 unsupported_legacy_state_format", "status": "PASS", "evidence": "stage-prep.generate_design_metadata 抛出显式 ValueError"})
+
     # 行为 3-4: 高影响未决是否构成缺陷、专项是否适用，属 LLM 业务判断，没有可断言的确定性对象。
     # 原先以常量 PASS 占位，会冒充验证；改为不产出结论，交由 design-review-checklist 的人工核对面覆盖。
 

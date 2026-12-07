@@ -146,6 +146,8 @@ Align → A → B → C → design-editor → 写作自检 → design-set check
 
 普通单步查询、简单只读展示和不改变业务结果的普通交互，不因页面数量或步骤数量被迫展开复杂异常、补偿、权限矩阵或状态机模型；不适用项简短声明，不填充空章节或大量“无/不适用”。
 
+异常样例和临时脚本按条件引入，触发条件、豁免范围和证据边界见 `$BUNDLE/references/data-definition-rules.md` 2.6；本节只引用，不复述判据。
+
 命中复杂规则时，按 `$BUNDLE/references/verification-and-oracle.md` 判定规则类型（计算、状态、权限、事件、映射、生命周期），并在 Design 写作同一次动作内生成或更新 `output/verification/<业务闭环或模块名>.md`。验证包是 Design 的正式交付物，不新增独立阶段、不新增 Skill、不新增脚本。规则类型划分、`expected_source` 取值和独立性等级以该 reference 为唯一权威，本文件不复制。
 
 完成条件：每条高影响规则有验证条目或显式 `evidence_gap`；只有 `ai_inference` 的条目标记为候选，不计入 Design 完成；验证包与 Design 冲突时先修 Design 再重新验证。
@@ -235,7 +237,7 @@ python $BUNDLE/scripts/python/design-set.py recover --project-root .
 
 ## 7. 写作动作内自检
 
-simple-design 和 design-editor 各自只执行一次内部自检，不拆成独立任务、不生成检查 JSON、报告或回执。按 `$BUNDLE/references/design-writing.md` 的写作前后检查清单逐项回读，**按 `$BUNDLE/references/design-business-closure.md` 2.1 回读每个对象、动作、状态和页面是否有独立依据，检查对象卡、页面清单和区块的对象归属，并按 3.6 的核心闭环最小回读集逐个核心闭环回读（统称对象先拆细分类型，同类页面对属性集做差集）**；结合 §5.4 横切能力四状态判断与 §5.5 推断值边界；重要数据结果依据 `$BUNDLE/references/data-definition-rules.md` 逐项回读四档口径责任并确认规则拥有者，禁止以“系统统计/计算”替代口径定义；涉及状态机时逐项满足 `$BUNDLE/references/design-state-format.md` 的闭环要求；命中复杂规则时按 `$BUNDLE/references/design-writing.md` 探测测试级歧义。存在验证包时逐条回读其规则 ID、预期来源和独立性等级。发现 `red` 直接修正对应 Design 文件；不能决定的高影响事项写为 `decision`，保留在该文件未决事项并写清可选答案和各自后果。
+simple-design 和 design-editor 各自只执行一次内部自检，不拆成独立任务、不生成检查 JSON、报告或回执。按 `$BUNDLE/references/design-writing.md` 的写作前后检查清单逐项回读，**按 `$BUNDLE/references/design-business-closure.md` 2.1 回读每个对象、动作、状态和页面是否有独立依据，检查对象卡、页面清单和区块的对象归属，并按 3.6 的核心闭环最小回读集逐个核心闭环回读（统称对象先拆细分类型，同类页面对属性集做差集）**；结合 §5.4 横切能力四状态判断与 §5.5 推断值边界；重要数据结果按 `$BUNDLE/references/data-definition-rules.md` 四档责任和加工字段三项必答逐项回读，确认规则拥有者，禁止以“系统统计/计算”替代口径定义；权限按 `$BUNDLE/references/design-writing.md`「权限三项必答」回读行级可见范围、动作执行守卫和变动兜底；完整模式有状态流转对象逐项满足 `$BUNDLE/references/design-state-format.md` 的 8+7 格式与闭环要求，简单模式和仅枚举对象按紧凑表达回读；命中复杂规则时按 `$BUNDLE/references/design-writing.md` 探测测试级歧义。存在验证包时逐条回读其规则 ID、预期来源和独立性等级。发现 `red` 直接修正对应 Design 文件；不能决定的高影响事项写为 `decision`，保留在该文件未决事项并写清可选答案和各自后果。
 
 完成条件：写作清单中的每个适用项都有正文落点或明确未决；每个事实能回指来源，模型推测、无来源或跨来源推导的内容已写明来源类型或列入待确认；修改后的文件已重新回读；命中复杂规则的业务闭环已生成或更新验证包，且不存在仅有 `ai_inference` 预期来源却未被标记为候选的条目；`design-set.py check` 结构检查通过；事实完整且没有未暴露的高影响问题。满足后才能告诉用户 Design 已完成。高影响未决事项保持 pending 状态并说明影响，不要求用户确认 Design 或确认哈希。Review 是按需的第二意见，不是首次生成前置。
 

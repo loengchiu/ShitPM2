@@ -306,6 +306,107 @@ def test_manual_dom_anchor_is_conflict_and_allowed_attrs_pass() -> None:
         )
 
 
+CURRENT_DESIGN = """# 测试系统 Design
+
+### 页面：订单列表
+目的：查看和处理订单
+角色：运营人员
+进入条件：已登录
+数据范围：本人所属组织订单
+主要状态：草稿、已提交、已归档
+
+#### 区块：订单信息
+目的：展示订单
+
+##### 字段表
+| 字段名称 | 业务含义 | 字段来源 | 展示条件 | 输入与编辑规则 | 取值与默认规则 | 交互方式 | 校验与反馈 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 订单编号 | 订单编号 | 订单服务 | 始终展示 | 只读 | 默认空 | 文本展示 | 无 |
+
+#### 状态机：订单状态
+| 状态名 | 英文键 | 所属对象 | 生命周期类型 | 初始状态 | 业务含义 | 可编辑性 | 是否终态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 草稿 | draft | 订单 | 单向 | 是 | 编制中 | 可编辑 | 否 |
+| 已提交 | submitted | 订单 | 单向 | 否 | 待审核 | 只读 | 否 |
+| 已归档 | archived | 订单 | 单向 | 否 | 已归档 | 只读 | 是 |
+
+| 动作名 | 所属对象 | 前置状态 | 目标状态 | 执行角色 | 前置条件与副作用 | 失败与逆向 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 提交 | 订单 | 「草稿」 | 「已提交」 | 编制人 | 内容非空 | 失败时回到「草稿」 |
+| 审核通过 | 订单 | 「已提交」 | 「已归档」 | 负责人 | 锁定最终版本 | 失败时回到「已提交」 |
+"""
+
+CURRENT_WORKFLOW = """export const workflows = {
+  order: {
+    label: '订单',
+    states: {
+      draft: { label: '草稿' },
+      submitted: { label: '已提交' },
+      archived: { label: '已归档' },
+    },
+    actions: [
+      { key: 'submit', label: '提交', from: ['draft'], next: ['submitted'] },
+      { key: 'approve', label: '审核通过', from: ['submitted'], next: ['archived'] },
+    ],
+  },
+};
+"""
+
+
+def test_current_format_state_and_action_drift_are_conflicts() -> None:
+    with tempfile.TemporaryDirectory(prefix="spm-pcc-") as name:
+        root = Path(name)
+        write_fixture(root, design_text=CURRENT_DESIGN, workflow=CURRENT_WORKFLOW)
+        ok = run(CHECK, "--project-root", str(root))
+        ok_data = payload(ok)
+        check(ok.returncode == 0, ok.stdout)
+        check(ok_data["summary"]["deterministic_conflicts"] == 0, ok.stdout)
+
+        (root / "output" / "prototype" / "src" / "workflow.js").write_text(
+            CURRENT_WORKFLOW.replace("draft: { label: '草稿' }", "draft_v2: { label: '草稿' }").replace("from: ['draft']", "from: ['draft_v2']"),
+            encoding="utf-8",
+        )
+        drifted = run(CHECK, "--project-root", str(root))
+        drifted_data = payload(drifted)
+        check(drifted.returncode == 1, drifted.stdout)
+        codes = {item["code"] for item in drifted_data["classification"]["deterministic_conflicts"]}
+        check("state_key_mismatch" in codes, str(drifted_data))
+
+        (root / "output" / "prototype" / "src" / "workflow.js").write_text(
+            CURRENT_WORKFLOW.replace("label: '审核通过'", "label: '审核'"),
+            encoding="utf-8",
+        )
+        near = run(CHECK, "--project-root", str(root))
+        near_data = payload(near)
+        check(near.returncode == 1, near.stdout)
+        codes = {item["code"] for item in near_data["classification"]["deterministic_conflicts"]}
+        check("action_label_mismatch" in codes, str(near_data))
+
+
+def test_current_format_generic_action_label_is_whitelisted() -> None:
+    design = CURRENT_DESIGN.replace(
+        "#### 状态机：订单状态",
+        """##### 操作：查询
+适用角色：运营人员
+可用条件：已登录
+确认：无需确认
+成功结果：刷新列表
+状态变化：无
+失败恢复：保留条件
+去向：留在当前页
+
+#### 状态机：订单状态""",
+    )
+    workflow = CURRENT_WORKFLOW.replace("label: '审核通过'", "label: '查询'")
+    with tempfile.TemporaryDirectory(prefix="spm-pcc-") as name:
+        root = Path(name)
+        write_fixture(root, design_text=design, workflow=workflow)
+        result = run(CHECK, "--project-root", str(root))
+        data = payload(result)
+        check(result.returncode == 0, result.stdout)
+        check(data["summary"]["deterministic_conflicts"] == 0, result.stdout)
+
+
 def main() -> int:
     tests = [
         test_valid_routes_and_workflow_pass,
@@ -316,6 +417,8 @@ def main() -> int:
         test_demo_fixture_route_is_skipped,
         test_fatal_inputs_and_malformed_workflow,
         test_manual_dom_anchor_is_conflict_and_allowed_attrs_pass,
+        test_current_format_state_and_action_drift_are_conflicts,
+        test_current_format_generic_action_label_is_whitelisted,
     ]
     failures: list[str] = []
     for test in tests:
