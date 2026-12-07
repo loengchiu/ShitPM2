@@ -48,7 +48,7 @@
 
 旁挂模式下，原型源码与标注数据完全分离：**编号只存储在 `output/prototype/mark/notes.md`**（作为研发口头沟通的序号，如「第 7 条」），页面 `.jsx` 源码不写任何标注编号或注释属性。
 
-原型共享组件与壳层自动输出的语义 DOM 属性，以 [四类 DOM 锚点契约](prototype-writing.md#四类-dom-锚点契约唯一权威定义) 为唯一权威定义。标注运行时按「页面名 + 控件名 + 锚点（+ 可选第 4 段区块或弹窗名）」消费这些 DOM 属性（`StatusTag` 输出的 `[data-state]` 仅供本地自检与审查使用，不作标注匹配键）：
+原型共享组件与壳层自动输出的语义 DOM 属性，以 [DOM 锚点契约](prototype-writing.md#dom-锚点契约唯一权威定义) 为唯一权威定义。标注运行时按「页面名 + 控件名 + 锚点（+ 可选第 4 段区块或弹窗名）」消费这些 DOM 属性（`StatusTag` 输出的 `[data-state]` 仅供本地自检与审查使用，不作标注匹配键）：
 
 - `field`（字段与列）：匹配 `DataTable` 表头 `<th>` 与 `DetailList` 展示字段的 `[data-field]`；列表 `dataIndex` 为英文键而 Design 字段为中文时，依赖原型列定义显式声明的 `field: '<Design字段名>'`。
 - `input`（表单控件）：匹配 `FormSection`、`QueryCard`、`Toolbar` 中包裹录入控件的 `.proto-field-control[data-field]`，回退 `label [data-field]`。

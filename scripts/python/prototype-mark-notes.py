@@ -148,7 +148,8 @@ EXPORT_COMMON_SKIP_RE = re.compile(
 )
 
 # 通用导出规则里只保留“导出文件是什么”，其余文件名、汇总表结构、空值处理都由具体模板承载。
-EXPORT_COMMON_ALLOW_RE = re.compile(r"^文件格式为 Excel 工作簿")
+# 按语义判断（工作簿、工作表、一次导出一份文件），不绑定某一句固定措辞。
+EXPORT_COMMON_ALLOW_RE = re.compile(r"文件格式|工作簿|工作表|导出文件|(?:一项|每项|每次|一份)导出")
 
 
 ECHO_FILLER = re.compile(
@@ -692,22 +693,23 @@ def build(
         # 规则名本身就是某个按钮的名字（规则 4：清运结算表 → 导出清运结算表）时，
         # 整条规则落到那个按钮上：研发点导出按钮看到的就该是这张表怎么生成。
         title_clean = re.sub(r"^规则\s*[\dA-Za-z]+\s*[：:]\s*", "", title).strip()
-        title_points_to_page = bool(target and target in title_clean)
         action_entry = None
-        if title_points_to_page:
-            for op, op_page in op_owner.items():
-                if op_page != target or len(op) < 3:
-                    continue
-                op_clean = re.sub(r"^(?:导出|生成|新增|删除|提交|导入)", "", op)
-                if len(op_clean) < 2:
-                    continue
-                if op_clean in title_clean or title_clean in op_clean:
-                    found = by_target.get((target, op, ANCHOR_ACTION))
-                    if found is not None and not found.only_generic() and not found.is_empty():
-                        action_entry = found
-                        break
-        page_hits = sum(1 for name in page_names if name and name in title_clean)
-        if action_entry is None and page_hits != 1:
+        for op, op_page in op_owner.items():
+            if op_page != target or len(op) < 3:
+                continue
+            op_clean = re.sub(r"^(?:导出|生成|新增|删除|提交|导入)", "", op)
+            if len(op_clean) < 2:
+                continue
+            if op_clean in title_clean or title_clean in op_clean:
+                found = by_target.get((target, op, ANCHOR_ACTION))
+                if found is not None and not found.only_generic() and not found.is_empty():
+                    action_entry = found
+                    break
+        # 标题同时点名两个互不包含的页面时才算归属不确定；标题不含页面名时按文档
+        # 约定的顺序继续用独占操作名、字段名判定，不能在这里直接丢弃。
+        page_hits = [name for name in page_names if name and name in title_clean]
+        page_hits = [h for h in page_hits if not any(h != o and h in o for o in page_hits)]
+        if action_entry is None and len(page_hits) > 1:
             warnings.append(f"{title}（L{line}）：页面归属不确定，规则正文未写入")
             continue
         page_labels = sorted(
