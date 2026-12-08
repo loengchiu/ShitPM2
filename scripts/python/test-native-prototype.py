@@ -755,6 +755,291 @@ try {
     return helper
 
 
+def write_mark_click_helper(root: Path) -> Path:
+    helper = root / "mark-click-check.mjs"
+    helper.write_text(
+        r"""import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const prototypeDir = process.argv[2];
+const mime = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.md': 'text/markdown; charset=utf-8',
+};
+
+const server = http.createServer((req, res) => {
+  const raw = (req.url || '/').split('?')[0];
+  const target = path.resolve(prototypeDir, '.' + (raw === '/' ? '/index.html' : raw));
+  if (!target.startsWith(path.resolve(prototypeDir) + path.sep)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+  fs.stat(target, (error, stat) => {
+    if (error || !stat.isFile()) {
+      res.writeHead(404);
+      res.end('Not Found');
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': mime[path.extname(target).toLowerCase()] || 'application/octet-stream',
+      'Cache-Control': 'no-store',
+    });
+    fs.createReadStream(target).pipe(res);
+  });
+});
+
+async function loadPlaywright() {
+  const candidates = [];
+  if (process.env.PLAYWRIGHT_PATH) candidates.push(process.env.PLAYWRIGHT_PATH);
+  if (process.env.APPDATA) {
+    candidates.push(path.join(process.env.APPDATA, 'npm', 'node_modules', 'playwright', 'index.mjs'));
+  }
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) {
+      return import(pathToFileURL(candidate).href);
+    }
+  }
+  throw new Error('未找到 playwright');
+}
+
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const port = server.address().port;
+const playwright = await loadPlaywright();
+const browser = await playwright.chromium.launch({ headless: true });
+const checks = [];
+const pageErrors = [];
+
+function check(name, ok, detail) {
+  checks.push({ name, ok: Boolean(ok), detail: detail === undefined ? '' : String(detail) });
+}
+
+async function openOrders() {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', (error) => pageErrors.push(String(error)));
+  await page.goto(`http://127.0.0.1:${port}/index.html#/home`, { waitUntil: 'load' });
+  await page.waitForFunction(() => Boolean(document.querySelector('[data-page="订单审核工作台"]')));
+  await page.waitForFunction(() => document.querySelectorAll('.pm-badge').length > 0, null, { timeout: 8000 });
+  await page.waitForTimeout(300);
+  return page;
+}
+
+try {
+  {
+    const page = await openOrders();
+    const initial = await page.locator('.pm-badge').count();
+    check('场景 1 初始角标数大于 0', initial > 0, initial);
+    await page.locator('.pm-badge').first().click();
+    await page.waitForSelector('.pm-popup');
+    await page.waitForTimeout(250);
+    check(
+      '场景 1 点击角标打开浮窗后角标数不变',
+      (await page.locator('.pm-badge').count()) === initial,
+      `${await page.locator('.pm-badge').count()}/${initial}`
+    );
+    await page.mouse.click(1420, 890);
+    await page.waitForTimeout(300);
+    check(
+      '场景 1 点页面空白关闭浮窗后角标数不变',
+      (await page.locator('.pm-badge').count()) === initial,
+      `${await page.locator('.pm-badge').count()}/${initial}`
+    );
+    check('场景 1 点空白后浮窗已关闭', (await page.locator('.pm-popup').count()) === 0);
+    await page.close();
+  }
+
+  {
+    const page = await openOrders();
+    const initial = await page.locator('.pm-badge').count();
+    const badge = page.locator('.pm-badge').first();
+    await badge.click();
+    await page.waitForSelector('.pm-popup');
+    await page.waitForTimeout(250);
+    await badge.click();
+    await page.waitForTimeout(300);
+    check(
+      '场景 2 同一角标连点两次后角标数不变',
+      (await page.locator('.pm-badge').count()) === initial,
+      `${await page.locator('.pm-badge').count()}/${initial}`
+    );
+    check('场景 2 同一角标连点两次后浮窗关闭', (await page.locator('.pm-popup').count()) === 0);
+    await page.close();
+  }
+
+  {
+    const page = await openOrders();
+    const initial = await page.locator('.pm-badge').count();
+    const first = page.locator('.pm-badge').first();
+    const last = page.locator('.pm-badge').last();
+    const lastId = ((await last.textContent()) || '').trim();
+    await first.click();
+    await page.waitForSelector('.pm-popup');
+    await page.waitForTimeout(250);
+    await last.click();
+    await page.waitForTimeout(300);
+    const popupId = ((await page.locator('.pm-popup-id').textContent()) || '').trim();
+    check(
+      '场景 3 点另一个角标后角标数不变',
+      (await page.locator('.pm-badge').count()) === initial,
+      `${await page.locator('.pm-badge').count()}/${initial}`
+    );
+    check('场景 3 浮窗切换到另一个角标', popupId === lastId, `${popupId}/${lastId}`);
+    await page.close();
+  }
+
+  {
+    const page = await openOrders();
+    const initial = await page.locator('.pm-badge').count();
+    await page.click('.pm-index-btn');
+    await page.waitForSelector('.pm-index-panel');
+    await page.waitForTimeout(250);
+    check(
+      '场景 4 打开备注面板后角标数不变',
+      (await page.locator('.pm-badge').count()) === initial,
+      `${await page.locator('.pm-badge').count()}/${initial}`
+    );
+    await page.locator('.pm-index-item').first().click();
+    await page.waitForTimeout(300);
+    check(
+      '场景 4 点备注面板条目后角标数不变',
+      (await page.locator('.pm-badge').count()) === initial,
+      `${await page.locator('.pm-badge').count()}/${initial}`
+    );
+    await page.close();
+  }
+
+  {
+    const page = await openOrders();
+    const initial = await page.locator('.pm-badge').count();
+    await page.click('.pm-index-btn');
+    await page.waitForSelector('.pm-index-panel');
+    await page.waitForTimeout(250);
+    await page.click('.pm-badges-toggle');
+    await page.waitForTimeout(250);
+    check('场景 5 隐藏标签后角标为 0', (await page.locator('.pm-badge').count()) === 0);
+    await page.click('.pm-badges-toggle');
+    await page.waitForTimeout(300);
+    check(
+      '场景 5 展示标签后恢复初始角标数',
+      (await page.locator('.pm-badge').count()) === initial,
+      `${await page.locator('.pm-badge').count()}/${initial}`
+    );
+    await page.close();
+  }
+
+  {
+    const page = await openOrders();
+    const initial = await page.locator('.pm-badge').count();
+    await page.click('[data-operation="查看详情"]');
+    await page.waitForSelector('dialog[open]');
+    await page.waitForFunction(() => {
+      const dialog = document.querySelector('dialog[open]');
+      if (!dialog) return false;
+      const badges = [...document.querySelectorAll('.pm-badge')];
+      if (!badges.length) return false;
+      const rect = dialog.getBoundingClientRect();
+      return badges.every((badge) => {
+        const badgeRect = badge.getBoundingClientRect();
+        return (
+          badgeRect.left >= rect.left - 1 &&
+          badgeRect.right <= rect.right + 1 &&
+          badgeRect.top >= rect.top - 1 &&
+          badgeRect.bottom <= rect.bottom + 1
+        );
+      });
+    }, null, { timeout: 8000 });
+    const dialogCount = await page.locator('.pm-badge').count();
+    check(
+      '场景 6 打开业务弹窗后角标收窄到弹窗内',
+      dialogCount > 0 && dialogCount < initial,
+      `${dialogCount}/${initial}`
+    );
+    await page.locator('.pm-badge').first().click();
+    await page.waitForTimeout(300);
+    const afterClick = await page.locator('.pm-badge').count();
+    check('场景 6 点击弹窗内角标后角标数不清空', afterClick === dialogCount && afterClick > 0, `${afterClick}/${dialogCount}`);
+    await page.evaluate(() => {
+      const dialog = document.querySelector('dialog[open]');
+      if (dialog) dialog.close();
+    });
+    await page.waitForTimeout(400);
+    check(
+      '场景 6 关闭弹窗后页面角标完整恢复',
+      (await page.locator('.pm-badge').count()) === initial,
+      `${await page.locator('.pm-badge').count()}/${initial}`
+    );
+    await page.close();
+  }
+} finally {
+  await browser.close();
+  await new Promise((resolve) => server.close(resolve));
+}
+
+check('浏览器无未捕获脚本错误', pageErrors.length === 0, pageErrors.join('；'));
+const failed = checks.filter((item) => !item.ok);
+console.log(JSON.stringify({
+  checks,
+  summary: { total: checks.length, passed: checks.length - failed.length, failed: failed.length },
+  pageErrors,
+}));
+if (failed.length) process.exitCode = 1;
+""",
+        encoding="utf-8",
+    )
+    return helper
+
+
+def test_mark_interaction_keeps_badges() -> None:
+    with tempfile.TemporaryDirectory(prefix="spm-native-mark-click-") as name:
+        root = Path(name)
+        prototype = prepare_project(root)
+        orders = prototype / "src" / "pages" / "orders.js"
+        orders.write_text(
+            orders.read_text(encoding="utf-8").replace(
+                '<div data-dialog-body><p>订单编号 A001，当前状态待审核。</p></div>',
+                '<div data-dialog-body><p>订单编号 A001，当前状态待审核。</p>'
+                '<section data-mark-scope="审核操作">'
+                '<button type="button" class="btn" data-operation="审核通过">审核通过</button>'
+                "</section></div>",
+            ),
+            encoding="utf-8",
+        )
+        notes = run([PYTHON, str(MARK_NOTES), str(root), "--write"])
+        check(notes.returncode == 0, notes.stdout + notes.stderr)
+        check((prototype / "mark" / "notes.md").is_file(), "mark/notes.md 未生成")
+        helper = write_mark_click_helper(root)
+        result = run([NODE, str(helper), str(prototype)])
+        check(result.returncode == 0, result.stdout + result.stderr)
+        data = json.loads(result.stdout)
+        checks = {item["name"]: item for item in data["checks"]}
+        required = [
+            "场景 1 点页面空白关闭浮窗后角标数不变",
+            "场景 2 同一角标连点两次后角标数不变",
+            "场景 3 点另一个角标后角标数不变",
+            "场景 3 浮窗切换到另一个角标",
+            "场景 4 点备注面板条目后角标数不变",
+            "场景 5 展示标签后恢复初始角标数",
+            "场景 6 打开业务弹窗后角标收窄到弹窗内",
+            "场景 6 点击弹窗内角标后角标数不清空",
+            "场景 6 关闭弹窗后页面角标完整恢复",
+        ]
+        missing = [name for name in required if name not in checks]
+        check(not missing, "缺少防回归断言：" + "、".join(missing))
+        failed_checks = [item for item in data["checks"] if not item["ok"]]
+        check(not failed_checks, json.dumps(failed_checks, ensure_ascii=False))
+        check(data["summary"]["failed"] == 0, json.dumps(data["summary"], ensure_ascii=False))
+        check(data["summary"]["passed"] == data["summary"]["total"], json.dumps(data["summary"], ensure_ascii=False))
+
+
 def test_tabs_refresh_and_eviction() -> None:
     with tempfile.TemporaryDirectory(prefix="spm-native-tabs-") as name:
         root = Path(name)
@@ -803,6 +1088,7 @@ def main() -> int:
         test_layout_and_visual_conflicts,
         test_role_switch_missing,
         test_devcheck_positive_injection,
+        test_mark_interaction_keeps_badges,
         test_tabs_refresh_and_eviction,
         test_chart_addon_boundary,
     ]

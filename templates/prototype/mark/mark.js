@@ -180,6 +180,7 @@
     var vw = window.innerWidth;
     var vh = window.innerHeight;
     return wraps.filter(function (wrap) {
+      if (wrap.closest("#proto-mark-root")) return false;
       if (!isElementVisible(wrap)) return false;
       var drawer = wrap.closest("dialog[open], [role=dialog]");
       if (drawer && window.getComputedStyle(drawer).display === "none") return false;
