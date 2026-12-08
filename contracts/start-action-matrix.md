@@ -6,7 +6,7 @@
 |---------|---------|
 | 全空 | /spm-align、/spm-design（Design 内先完成 Align） |
 | 仅 Align | /spm-design |
-| Design 集合存在（设计地图 + 设计集清单） | /spm-prd、/spm-prototype、/spm-design、/spm-design-review |
+| Design 集合存在（设计地图 + 设计集清单） | /spm-prd、/spm-prototype、/spm-design、/spm-design-review。存在 `output/design/体验指南/` 时提示已选定生成前风格 `DESIGN.md`，可直接据此生成原型 |
 | Design + PRD | /spm-prototype、/spm-prd-review、/spm-design-review |
 | Design + Prototype | /spm-prd、/spm-prototype-review、/spm-design-review |
 | Design + PRD + Prototype | /spm-prd-review、/spm-prototype-review、/spm-design-review、/spm-fix、/spm-prototype-mark |

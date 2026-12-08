@@ -29,6 +29,7 @@ Review 是独立第二意见，不是生成门禁，也不承担计划内补全�
 1. 确定局部或完整 Review 范围，读取设计地图、设计集清单、目标 Design 文件闭包（目标文件 + 必要系统基线 + 直接契约 + 真正相关的相邻模块）、Design 修改状态和用户指定范围。同时读取 `output/align/align.md` 的已确认事实、用户明确回答和用户纠正三部分；文件不存在时记入覆盖摘要，不阻塞。Align 只作对照物，不升级为产品事实源。修改状态只作为上下文，不构成 Review 门禁。**本步不读取任何历史 Review 的问题结论**（先入为主会把“旧问题没有复发”误当成当前 Design 已全面通过）。**完成条件**：审查范围、目标文件闭包和每个输入的来源路径已明确。
 2. 确认设计集清单可解析且目标 Design 文件可读。缺失或不可读时停止；缺章节、冲突和质量问题继续作为审查问题。**完成条件**：输入可供审查，或阻塞路径与原因已具体记录。
 3. 读取 `$BUNDLE/contracts/review-checklist.md`、`$BUNDLE/contracts/design-review-checklist.md`、`$BUNDLE/references/design-quality-rubric.md` 的独立 Review 部分、`$BUNDLE/references/design-business-closure.md` 和 `$BUNDLE/references/design-writing.md`「未决事项与测试级歧义」；按专项契约的触发证据读取对应权威规则来源。读取 `$BUNDLE/references/verification-and-oracle.md` 的规则类型、验证包闭合与预期来源部分，并读取目标闭包下 `output/verification/` 中存在的验证包。只有检测到 `.workflow/metadata/design/` 时才读取 `$BUNDLE/contracts/metadata-anchor-rules.md`。**完成条件**：每个适用检查项的权威依据已加载；缺失依据已按路径记录。
+   体验指南按需审查：仅当项目存在 `output/design/体验指南/` 或含 Prototype 目标时，执行 `design-review-checklist.md` 第 37 项；纯 PRD 项目标不适用。
 4. **划分审查单元**：按 `$BUNDLE/references/design-business-closure.md` 的业务闭环单元定义，把当前范围切成一个主业务对象生命周期或一个端到端业务结果为单位的单元；跨模块交接单独作为集成单元。不得把一个模块文件自动当作一个单元，也不得按文件机械切分。每个单元携带直接相关的页面、角色、对象（含细分类型）、动作、状态、字段、规则、异常和出口。**完成条件**：单元清单与每个单元的边界依据已记录。
 5. **逐单元审查**，每个单元先做维度差集再逐实例判断：
    - 先对照关系维度清单（角色与权限、对象与细分类型、状态与迁移、动作与前置条件、数据范围、规则与来源、属性与字段集合、异常与恢复、结果与去向）确认本单元是否还使用了未纳入核对面的维度（如对象细分类型、属性集、单据类型）；**维度缺口与已知维度下的实例缺口分别记录**；

@@ -34,6 +34,8 @@ const MIME_TYPES = {
 };
 
 const SKIP_MODAL_OP_RE = /(删除|作废|移除|清空|停用|禁用|提交|通过|审核|审批|驳回|退回|撤回|保存|确认(?!单)|重置|查询|返回|关闭|取消|重新加载)/;
+const LEGACY_MARKER_MESSAGE =
+  '检测到 src/routes.jsx 与 vendor/runtime.js：属 2.1.x 旧模板项目，需人工决定迁移或沿用旧版本分支；本脚本不自动迁移旧项目。';
 
 function printHelp() {
   console.log(`用法: node scripts/prototype-inspect.mjs [选项]
@@ -198,67 +200,51 @@ function sanitizeFileSlug(text) {
 
 async function extractAppMetadata(page) {
   return page.evaluate(async () => {
-    function literalValue(node) {
-      if (!node) return undefined;
-      if (node.type === 'StringLiteral' || node.type === 'BooleanLiteral' || node.type === 'NumericLiteral') {
-        return node.value;
-      }
-      if (node.type === 'NullLiteral') return null;
-      if (node.type === 'ArrayExpression') {
-        return node.elements.map((item) => literalValue(item)).filter((val) => val !== undefined);
-      }
-      return undefined;
+    const errors = [];
+    const normalizeRoutes = (input) => {
+      const list = Array.isArray(input) ? input : [];
+      return list.map((route) => ({
+        path: typeof route?.path === 'string' ? route.path : '',
+        title: typeof route?.title === 'string' ? route.title : '',
+        page: typeof route?.page === 'string' ? route.page : '',
+        menu: route?.menu === true,
+        module: typeof route?.module === 'string' ? route.module : null,
+        roles: Array.isArray(route?.roles) ? route.roles.filter((item) => typeof item === 'string') : null,
+        pinned: route?.pinned === true,
+        mode: typeof route?.mode === 'string' ? route.mode : '',
+        shell: typeof route?.shell === 'string' ? route.shell : '',
+      }));
+    };
+    const normalizeRoles = (input) => {
+      const list = Array.isArray(input) ? input : [];
+      return list.map((role) => ({
+        key: typeof role?.key === 'string' ? role.key : '',
+        name: typeof role?.name === 'string' ? role.name : '',
+      })).filter((role) => role.key || role.name);
+    };
+
+    let routes = [];
+    try {
+      const routeModule = await import(new URL('./src/routes.js', document.baseURI).href);
+      routes = normalizeRoutes(routeModule.routes || routeModule.default);
+    } catch (error) {
+      errors.push(`src/routes.js 无法作为 ES 模块读取: ${error instanceof Error ? error.message : String(error)}`);
     }
 
-    function extractArrayExport(sourceText, exportName) {
-      if (!window.Babel || typeof window.Babel.transform !== 'function') return null;
-      const result = window.Babel.transform(sourceText, { presets: ['react'], ast: true, code: false });
-      const body = result?.ast?.program?.body || [];
-      for (const stmt of body) {
-        let decls = [];
-        if (stmt.type === 'ExportNamedDeclaration' && stmt.declaration?.type === 'VariableDeclaration') {
-          decls = stmt.declaration.declarations;
-        } else if (stmt.type === 'VariableDeclaration') {
-          decls = stmt.declarations;
-        }
-        for (const decl of decls) {
-          if (decl.id?.name === exportName && decl.init?.type === 'ArrayExpression') {
-            return decl.init.elements
-              .filter((item) => item && item.type === 'ObjectExpression')
-              .map((objNode) => {
-                const obj = {};
-                for (const prop of objNode.properties) {
-                  if (prop.type !== 'ObjectProperty') continue;
-                  const key = prop.key.name || prop.key.value;
-                  if (!key) continue;
-                  const val = literalValue(prop.value);
-                  if (val !== undefined) obj[key] = val;
-                }
-                return obj;
-              });
-          }
-        }
-      }
-      return null;
+    let roles = [];
+    try {
+      const roleModule = await import(new URL('./src/role.js', document.baseURI).href);
+      roles = normalizeRoles(roleModule.ROLES || roleModule.DEFAULT_ROLES);
+    } catch (error) {
+      errors.push(`src/role.js 无法作为 ES 模块读取: ${error instanceof Error ? error.message : String(error)}`);
     }
-
-    const [routesResp, roleResp] = await Promise.all([
-      fetch('./src/routes.jsx', { cache: 'no-store' }).then((resp) =>
-        resp.ok ? resp : fetch('./src/routes.js', { cache: 'no-store' }),
-      ),
-      fetch('./src/shared/role.jsx', { cache: 'no-store' }),
-    ]);
-    const routesText = routesResp.ok ? await routesResp.text() : '';
-    const roleText = roleResp.ok ? await roleResp.text() : '';
-    const routes = extractArrayExport(routesText, 'routes') || [];
-    const roles = extractArrayExport(roleText, 'ROLES') || [];
-    return { routes, roles };
+    return { routes, roles, errors };
   });
 }
 
 async function waitForRouteSettle(page, timeoutMs = 15000) {
   await page.waitForFunction(
-    () => Boolean(document.querySelector('#root [data-page], #root [data-result]')),
+    () => Boolean(document.querySelector('#app [data-page], #app [data-result]')),
     null,
     { timeout: timeoutMs },
   );
@@ -267,28 +253,26 @@ async function waitForRouteSettle(page, timeoutMs = 15000) {
 
 async function navigateHash(page, fullPath) {
   const targetHash = '#' + (fullPath.startsWith('/') ? fullPath : '/' + fullPath);
-  console.error('[debug] navigate', targetHash);
   await page.evaluate((nextHash) => {
     if (window.location.hash !== nextHash) {
       window.location.hash = nextHash;
     }
   }, targetHash);
-  console.error('[debug] hash now', await page.evaluate(() => location.hash));
   await waitForRouteSettle(page);
 }
 
 async function ensureNoOpenDialog(page) {
-  const overlay = page.locator('[role=dialog]:visible, [role=alertdialog]:visible');
+  const overlay = page.locator('dialog[open], [role=dialog]:visible, [role=alertdialog]:visible');
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if ((await overlay.count()) === 0) return;
     const closeSelectors = [
-      '[data-slot=dialog-close]',
+      '[data-dialog-close]',
       'button:has-text("取消")',
       'button:has-text("关闭")',
       'button:first-child',
     ];
     let clicked = false;
-    for (const scope of ['[role=dialog]:visible', '[role=alertdialog]:visible']) {
+    for (const scope of ['dialog[open]', '[role=dialog]:visible', '[role=alertdialog]:visible']) {
       for (const selector of closeSelectors) {
         const btn = page.locator(`${scope} ${selector}`).first();
         if ((await btn.count()) > 0 && (await btn.isVisible())) {
@@ -300,6 +284,15 @@ async function ensureNoOpenDialog(page) {
       if (clicked) break;
     }
     await page.keyboard.press('Escape').catch(() => {});
+    await page.evaluate(() => {
+      for (const dialog of document.querySelectorAll('dialog[open]')) {
+        try {
+          dialog.close();
+        } catch {
+          dialog.removeAttribute('open');
+        }
+      }
+    }).catch(() => {});
     await overlay.first().waitFor({ state: 'hidden', timeout: 2000 }).catch(() => {});
     await page.waitForTimeout(160);
   }
@@ -308,12 +301,18 @@ async function ensureNoOpenDialog(page) {
 async function switchRoleUi(page, roleName) {
   await ensureNoOpenDialog(page);
   const trigger = page.locator('[data-role-switch]').first();
+  if ((await trigger.count()) === 0) {
+    throw new Error('缺少 [data-role-switch]：角色切换必须由壳层输出可点击的 [data-role-switch] 与 [data-role-option]');
+  }
   const current = (await trigger.textContent()) || '';
   if (current.trim().endsWith(roleName) || current.trim() === roleName) {
     return true;
   }
   await trigger.click();
   const menuItem = page.locator('[data-role-option]').filter({ hasText: roleName }).first();
+  if ((await menuItem.count()) === 0) {
+    throw new Error(`缺少 [data-role-option]“${roleName}”：角色切换选项必须覆盖全部可选角色`);
+  }
   await menuItem.waitFor({ state: 'visible', timeout: 5000 });
   await menuItem.click();
   await page.waitForFunction(
@@ -350,7 +349,7 @@ async function auditCurrentPage(page) {
     const isPrimary = pageRoot ? pageRoot.getAttribute('data-primary') === 'true' : false;
     const titleText = (document.title || '').trim();
     const brandText = (
-      document.querySelector('.brand')
+      document.querySelector('[data-brand]')
         ?.textContent || ''
     ).trim();
 
@@ -402,37 +401,54 @@ async function auditCurrentPage(page) {
 
     if (pageRoot) {
       // 3. 页脚与内容/底部操作栏重叠检测
-      const footer = pageRoot.querySelector('.page-footer');
+      const pageFooter = pageRoot.querySelector('[data-page-footer]');
+      const footer = pageFooter || document.querySelector('[data-page-footer]');
       if (footer && isVisible(footer)) {
         const footerRect = footer.getBoundingClientRect();
-        const contentSiblings = [...(footer.parentElement?.children || [])].filter(
-          (child) => child !== footer && !child.classList.contains('page-action-bar') && isVisible(child),
-        );
-        for (const sibling of contentSiblings) {
-          const sibRect = sibling.getBoundingClientRect();
-          if (footerRect.top < sibRect.bottom - 1 && footerRect.bottom > sibRect.top + 1) {
+        if (pageFooter) {
+          const contentSiblings = [...(footer.parentElement?.children || [])].filter(
+            (child) =>
+              child !== footer &&
+              !child.matches('[data-page-action-bar], [data-action-bar], [data-page-footer]') &&
+              isVisible(child),
+          );
+          for (const sibling of contentSiblings) {
+            const sibRect = sibling.getBoundingClientRect();
+            if (footerRect.top < sibRect.bottom - 1 && footerRect.bottom > sibRect.top + 1) {
+              addLayoutIssue(
+                'footer_overlap',
+                `页脚（top=${Math.round(footerRect.top)}）与上方内容（bottom=${Math.round(sibRect.bottom)}）发生重叠`,
+              );
+              break;
+            }
+          }
+        } else {
+          const pageRect = pageRoot.getBoundingClientRect();
+          if (footerRect.top < pageRect.bottom - 1 && footerRect.bottom > pageRect.top + 1) {
             addLayoutIssue(
               'footer_overlap',
-              `页脚（top=${Math.round(footerRect.top)}）与上方内容（bottom=${Math.round(sibRect.bottom)}）发生重叠`,
+              `页脚（top=${Math.round(footerRect.top)}）与页面内容（bottom=${Math.round(pageRect.bottom)}）发生重叠`,
             );
-            break;
           }
         }
-        const actionBar = pageRoot.querySelector('.page-action-bar');
+        const actionBar =
+          pageRoot.querySelector('[data-page-action-bar]') ||
+          document.querySelector('[data-page-action-bar]');
         if (actionBar && isVisible(actionBar)) {
           const barRect = actionBar.getBoundingClientRect();
           if (footerRect.top < barRect.bottom - 1 && footerRect.bottom > barRect.top + 1) {
-            addLayoutIssue(
-              'footer_overlap',
-              `页脚（top=${Math.round(footerRect.top)}）与底部操作栏（bottom=${Math.round(barRect.bottom)}）发生重叠`,
-            );
+            if (!layoutIssues.some((item) => item.kind === 'footer_overlap')) {
+              addLayoutIssue(
+                'footer_overlap',
+                `页脚（top=${Math.round(footerRect.top)}）与底部操作栏（bottom=${Math.round(barRect.bottom)}）发生重叠`,
+              );
+            }
           }
         }
       }
 
       // 4. 同组操作栏按钮错行或不齐
-      const barSelector =
-        '.page-action-bar, .page-head-actions, .proto-toolbar-actions, .proto-toolbar-inline-actions, .proto-query-actions, .proto-row-actions';
+      const barSelector = '[data-page-action-bar], [data-action-bar], [data-row-actions]';
       for (const bar of pageRoot.querySelectorAll(barSelector)) {
         if (!isVisible(bar)) continue;
         const buttons = [...bar.querySelectorAll('button')].filter((btn) => isVisible(btn));
@@ -476,27 +492,31 @@ async function auditCurrentPage(page) {
         }
       }
 
-      // 6. 页面区块间垂直间距异常（仅检测正常流卡片/头部块，排除自动沉底元素）
-      const flowBlocks = [...pageRoot.children].filter((child) => {
+      // 6. 页面区块间垂直间距异常（仅检测水平重叠且垂直上下相邻的正常流区块）
+      const mountHost = pageRoot.querySelector('.proto-page-body') || pageRoot;
+      const flowBlocks = [...mountHost.children].filter((child) => {
         if (!isVisible(child)) return false;
-        if (child.classList.contains('page-footer') || child.classList.contains('page-action-bar')) return false;
+        if (child.matches('[data-page-footer], [data-page-action-bar], [data-overlay]')) return false;
         const style = window.getComputedStyle(child);
-        if (style.position === 'fixed' || style.position === 'sticky' || style.marginTop === 'auto') return false;
+        if (['fixed', 'sticky', 'absolute'].includes(style.position)) return false;
         return true;
       });
       for (let idx = 1; idx < flowBlocks.length; idx += 1) {
         const prevRect = flowBlocks[idx - 1].getBoundingClientRect();
         const nextRect = flowBlocks[idx].getBoundingClientRect();
+        const horizontallyOverlaps = prevRect.right > nextRect.left + 2 && nextRect.right > prevRect.left + 2;
+        const verticallyAdjacent = nextRect.top >= prevRect.bottom - 2;
+        if (!horizontallyOverlaps || !verticallyAdjacent) continue;
         const gap = nextRect.top - prevRect.bottom;
-        if (gap < 4) {
+        if (gap < 3) {
           addLayoutIssue('abnormal_block_gap', `相邻页面区块垂直间距过小（${Math.round(gap)}px）`);
-        } else if (gap > 44) {
-          addLayoutIssue('abnormal_block_gap', `相邻页面区块出现异常大留白（${Math.round(gap)}px）`);
+        } else if (gap > 64) {
+          addLayoutIssue('abnormal_block_gap', `相邻页面区块垂直间距过大（${Math.round(gap)}px）`);
         }
       }
     }
 
-    const visibleMenuTitles = [...document.querySelectorAll('aside nav button')]
+    const visibleMenuTitles = [...document.querySelectorAll('[data-nav-item]')]
       .filter((item) => isVisible(item))
       .map((item) => (item.textContent || '').trim())
       .filter(Boolean);
@@ -521,22 +541,177 @@ async function auditCurrentPage(page) {
       }
       return color.includes('(') ? 1 : null;
     };
-    const header = document.querySelector('.app-shell-header');
-    const tabbar = document.querySelector('.workspace-tabs');
-    const activeTab = tabbar?.querySelector('.border-foreground') || null;
-    const table = pageRoot?.querySelector('.proto-data-table table') || null;
+    const header = document.querySelector('[data-shell-header]');
+    const tabbar = document.querySelector('[data-tabs]');
+    const activeTab = tabbar?.querySelector('[data-tab-active]') || null;
+    const table = pageRoot?.querySelector('[data-table-scroll] table') || null;
     const firstBodyCell = table?.querySelector('tbody tr td') || null;
     const headCell = table?.querySelector('thead th') || null;
-    // 卡片标题左边界以卡片容器左边界为准（标题文字在卡片 16px 内边距内，与首列文字同起点）
-    const cardTitle = pageRoot?.querySelector('.proto-section-card, [data-mark-scope]') || null;
+    const cardTitle = pageRoot?.querySelector('[data-mark-scope]') || null;
     const round2 = (value) => (value === null || value === undefined ? null : Math.round(value * 100) / 100);
     const leftOf = (node) => (node ? Math.round(node.getBoundingClientRect().left * 10) / 10 : null);
     const visual = {
-      headerBorderAlpha:
-        header !== null ? round2(alphaOf(getComputedStyle(header).borderBottomColor)) : null,
-      tabbarBorderAlpha:
-        tabbar !== null ? round2(alphaOf(getComputedStyle(tabbar).borderBottomColor)) : null,
-      activeTabBorderWidth: activeTab ? Math.round(parseFloat(getComputedStyle(activeTab).borderBottomWidth)) : null,
+      page_mode: pageRoot?.getAttribute('data-mode') || null,
+      font_size_ratio: (() => {
+        const nodes = pageRoot ? [...pageRoot.querySelectorAll('*')] : [];
+        const sizes = nodes
+          .filter((node) => isVisible(node) && !node.closest('#proto-mark-root, svg, canvas, [data-chart]'))
+          .map((node) => parseFloat(getComputedStyle(node).fontSize) || 0)
+          .filter(Boolean);
+        if (sizes.length < 2) return null;
+        const largest = Math.max(...sizes);
+        const rest = sizes.filter((value) => value !== largest);
+        const second = rest.length ? Math.max(...rest) : null;
+        return second ? round2(largest / second) : null;
+      })(),
+      font_weight_count: (() => {
+        const nodes = pageRoot ? [...pageRoot.querySelectorAll('*')] : [];
+        const weights = new Set(
+          nodes
+            .filter((node) => isVisible(node) && !node.closest('#proto-mark-root, svg, canvas, [data-chart]'))
+            .map((node) => getComputedStyle(node).fontWeight)
+            .filter(Boolean),
+        );
+        return weights.size || null;
+      })(),
+      block_gap: (() => {
+        const median = (values) => {
+          if (!values.length) return null;
+          const sorted = [...values].sort((a, b) => a - b);
+          const mid = Math.floor(sorted.length / 2);
+          return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+        };
+        const mountHost = pageRoot?.querySelector('.proto-page-body') || pageRoot;
+        const isFlowNode = (node) => {
+          if (!isVisible(node)) return false;
+          if (node.matches('[data-page-footer], [data-page-action-bar], [data-overlay], [data-page-inactive]')) {
+            return false;
+          }
+          const style = getComputedStyle(node);
+          return !['fixed', 'sticky', 'absolute'].includes(style.position);
+        };
+        const blocks = mountHost ? [...mountHost.children].filter(isFlowNode) : [];
+        const external = [];
+        for (let idx = 1; idx < blocks.length; idx += 1) {
+          const prevRect = blocks[idx - 1].getBoundingClientRect();
+          const nextRect = blocks[idx].getBoundingClientRect();
+          const overlaps = prevRect.right > nextRect.left + 2 && nextRect.right > prevRect.left + 2;
+          const adjacent = nextRect.top >= prevRect.bottom - 2;
+          if (overlaps && adjacent) external.push(Math.round(nextRect.top - prevRect.bottom));
+        }
+        const internal = [];
+        for (const block of blocks) {
+          const children = [...block.children].filter(isFlowNode);
+          for (let idx = 1; idx < children.length; idx += 1) {
+            const prevRect = children[idx - 1].getBoundingClientRect();
+            const nextRect = children[idx].getBoundingClientRect();
+            const overlaps = prevRect.right > nextRect.left + 2 && nextRect.right > prevRect.left + 2;
+            const adjacent = nextRect.top >= prevRect.bottom - 2;
+            if (overlaps && adjacent) internal.push(Math.round(nextRect.top - prevRect.bottom));
+          }
+        }
+        const groupInternal = median(internal);
+        const groupExternal = median(external);
+        const spacingSet = new Set(
+          Array.from({ length: 12 }, (_, index) =>
+            parseFloat(getComputedStyle(document.documentElement).getPropertyValue(`--space-${index + 1}`)),
+          ).filter((value) => Number.isFinite(value)),
+        );
+        return {
+          group_internal: groupInternal,
+          group_external: groupExternal,
+          ratio: groupInternal ? round2(groupExternal / groupInternal) : null,
+          off_grid: [...new Set(external.filter((gap) => !spacingSet.has(gap)))],
+        };
+      })(),
+      bordered_area_ratio: (() => {
+        const nodes = pageRoot ? [...pageRoot.querySelectorAll('*')] : [];
+        const bordered = [];
+        for (const node of nodes) {
+          if (!isVisible(node) || node.closest('#proto-mark-root, svg, canvas, [data-chart]')) continue;
+          const style = getComputedStyle(node);
+          const borderVisible = ['top', 'right', 'bottom', 'left'].some((side) => {
+            const width = parseFloat(style.getPropertyValue(`border-${side}-width`)) || 0;
+            const styleName = style.getPropertyValue(`border-${side}-style`);
+            const color = style.getPropertyValue(`border-${side}-color`);
+            return width > 0 && styleName !== 'none' && alphaOf(color) !== 0;
+          });
+          if (!borderVisible) continue;
+          if (bordered.some((parent) => parent.contains(node))) continue;
+          bordered.push(node);
+        }
+        const rects = bordered
+          .map((node) => {
+            const rect = node.getBoundingClientRect();
+            return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+          })
+          .filter((rect) => rect.right > rect.left && rect.bottom > rect.top);
+        if (!rects.length) return null;
+        const xs = [...new Set(rects.flatMap((rect) => [rect.left, rect.right]))].sort((a, b) => a - b);
+        const ys = [...new Set(rects.flatMap((rect) => [rect.top, rect.bottom]))].sort((a, b) => a - b);
+        let borderedArea = 0;
+        for (let xi = 0; xi < xs.length - 1; xi += 1) {
+          for (let yi = 0; yi < ys.length - 1; yi += 1) {
+            const midX = (xs[xi] + xs[xi + 1]) / 2;
+            const midY = (ys[yi] + ys[yi + 1]) / 2;
+            if (
+              rects.some(
+                (rect) =>
+                  rect.left <= midX &&
+                  midX <= rect.right &&
+                  rect.top <= midY &&
+                  midY <= rect.bottom,
+              )
+            ) {
+              borderedArea += (xs[xi + 1] - xs[xi]) * (ys[yi + 1] - ys[yi]);
+            }
+          }
+        }
+        const rootRect = pageRoot.getBoundingClientRect();
+        const canvasArea = rootRect.width * rootRect.height;
+        return canvasArea ? Math.min(1, round2(borderedArea / canvasArea)) : null;
+      })(),
+      background_brightness_delta: (() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 1;
+        canvas.height = 1;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        const colorToHsbV = (color) => {
+          if (!color || !ctx) return null;
+          ctx.clearRect(0, 0, 1, 1);
+          ctx.fillStyle = '#000000';
+          ctx.fillStyle = color;
+          ctx.fillRect(0, 0, 1, 1);
+          const data = ctx.getImageData(0, 0, 1, 1).data;
+          if (data[3] === 0) return null;
+          return Math.max(data[0], data[1], data[2]) / 255;
+        };
+        const solidBackground = (node) => {
+          let current = node;
+          while (current && current !== document.documentElement) {
+            const color = getComputedStyle(current).backgroundColor;
+            if (alphaOf(color) === 1) {
+              const value = colorToHsbV(color);
+              if (value !== null) return value;
+            }
+            current = current.parentElement;
+          }
+          const rootColor = getComputedStyle(document.documentElement).backgroundColor;
+          if (alphaOf(rootColor) === 1) {
+            const value = colorToHsbV(rootColor);
+            if (value !== null) return value;
+          }
+          return colorToHsbV(getComputedStyle(document.body).backgroundColor) ?? 1;
+        };
+        if (!pageRoot) return null;
+        const containerV = solidBackground(pageRoot);
+        const canvasV = solidBackground(document.body);
+        if (containerV === null || canvasV === null) return null;
+        return round2(Math.abs(containerV - canvasV) * 100);
+      })(),
+      surface_brightness_exempt:
+        pageRoot?.getAttribute('data-mode') === 'cockpit' ||
+        Boolean(pageRoot?.querySelector('[data-hero]')),
       tableFirstCellLeft: leftOf(firstBodyCell),
       cardTitleLeft: leftOf(cardTitle),
       tableHeadFirstCellLeft: leftOf(headCell),
@@ -561,15 +736,17 @@ async function auditCurrentPage(page) {
 
 async function auditOpenModal(page) {
   return page.evaluate(() => {
-    const modal = [
-      ...document.querySelectorAll(
-        '[role=dialog] [data-slot=dialog-content], [role=dialog][data-slot=dialog-content], [role=alertdialog] [data-slot=alert-dialog-content]',
-      ),
-    ].find(
+    const modal = [...document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog]')].find(
       (node) => {
         const style = window.getComputedStyle(node);
         const rect = node.getBoundingClientRect();
-        return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+        return (
+          style.display !== 'none' &&
+          style.visibility !== 'hidden' &&
+          style.opacity !== '0' &&
+          rect.width > 0 &&
+          rect.height > 0
+        );
       },
     );
     if (!modal) return null;
@@ -590,7 +767,7 @@ async function auditOpenModal(page) {
     const devcheckWarnings =
       typeof window.__PROTO_DEVCHECK_RUN__ === 'function' ? window.__PROTO_DEVCHECK_RUN__() : [];
     const layoutIssues = [];
-    const body = modal;
+    const body = modal.matches('dialog[open]') ? modal : modal.querySelector('[data-dialog-body]') || modal;
     if (body) {
       const bodyOverflowX = window.getComputedStyle(body).overflowX;
       const hasRealBodyScroll =
@@ -628,7 +805,7 @@ async function auditOpenModal(page) {
         }
       }
     }
-    const footer = modal.querySelector('[data-slot=dialog-footer]');
+    const footer = modal.querySelector('[data-dialog-footer]');
     if (footer) {
       const buttons = [...footer.querySelectorAll('button')].filter((btn) => {
         const rect = btn.getBoundingClientRect();
@@ -644,7 +821,7 @@ async function auditOpenModal(page) {
         }
       }
     }
-    const title = (modal.querySelector('[data-slot=dialog-title]')?.textContent || '').trim();
+    const title = (modal.querySelector('[data-dialog-title]')?.textContent || '').trim();
     return { title, devcheckWarnings, layoutIssues };
   });
 }
@@ -660,6 +837,8 @@ async function inspectPrototype(args) {
 
   const indexHtml = path.join(prototypeDir, 'index.html');
   const srcDir = path.join(prototypeDir, 'src');
+  const legacyRoutePath = path.join(srcDir, 'routes.jsx');
+  const legacyRuntimePath = path.join(prototypeDir, 'vendor', 'runtime.js');
   if (!fs.existsSync(indexHtml) || !fs.existsSync(srcDir)) {
     return {
       exitCode: 2,
@@ -667,6 +846,17 @@ async function inspectPrototype(args) {
         ok: false,
         exit_reason: 'fatal_input_error',
         error: `原型入口或源码目录缺失: ${prototypeDir}`,
+      },
+    };
+  }
+  if (fs.existsSync(legacyRoutePath) && fs.existsSync(legacyRuntimePath)) {
+    return {
+      exitCode: 2,
+      payload: {
+        ok: false,
+        exit_reason: 'legacy_project_blocked',
+        error: LEGACY_MARKER_MESSAGE,
+        legacy_markers: [legacyRoutePath, legacyRuntimePath],
       },
     };
   }
@@ -761,6 +951,9 @@ async function inspectPrototype(args) {
     const initialHash = await page.evaluate(() => window.location.hash || '#/');
     const initialAudit = await auditCurrentPage(page);
     const metadata = await extractAppMetadata(page);
+    for (const metaError of metadata.errors) {
+      addIssue('app_metadata_error', 'initial_load', metaError);
+    }
     const roles = metadata.roles.length > 0 ? metadata.roles : [{ key: 'default', name: initialAudit.brandText || '默认角色' }];
     const registeredRoutes = metadata.routes
       .filter((item) => item.path && item.path !== '*')
@@ -791,7 +984,15 @@ async function inspectPrototype(args) {
     for (const roleItem of roles) {
       currentContext = `role:${roleItem.name}`;
       if (metadata.roles.length > 0) {
-        await switchRoleUi(page, roleItem.name);
+        try {
+          await switchRoleUi(page, roleItem.name);
+        } catch (err) {
+          addIssue(
+            'role_switch_missing',
+            'role_switch',
+            err instanceof Error ? err.message : String(err),
+          );
+        }
       }
 
       // 校验菜单/模块权限显隐（无权限菜单不得展示在侧栏）
@@ -822,7 +1023,6 @@ async function inspectPrototype(args) {
         const routeItem = candidateRoutes[routeIdx];
         const routeContext = `${roleItem.name} -> ${routeItem.fullPath}`;
         currentContext = routeContext;
-        console.error('[debug] route', roleItem.name, routeItem.fullPath, 'current=', await page.evaluate(() => location.hash));
         await navigateHash(page, routeItem.fullPath);
         const audit = await auditCurrentPage(page);
         const expectedAllowed = !routeItem.roles || routeItem.roles.includes(roleItem.key);
@@ -896,7 +1096,7 @@ async function inspectPrototype(args) {
         if (args.discoverDetails && routeItem.menu) {
           const beforeDetailHash = await page.evaluate(() => window.location.hash);
           const firstRowViewBtn = page
-            .locator('.proto-data-table tbody tr .proto-row-actions button:not([disabled])')
+            .locator('[data-table-scroll] tbody tr [data-row-actions] button:not([disabled])')
             .filter({ hasText: /^(?:查看|详情)$/ })
             .first();
           if ((await firstRowViewBtn.count()) > 0 && (await firstRowViewBtn.isVisible())) {
@@ -934,7 +1134,7 @@ async function inspectPrototype(args) {
             const ops = [];
             const seen = new Set();
             for (const btn of pageRoot.querySelectorAll('button[data-operation]')) {
-              if (btn.disabled || btn.classList.contains('text-destructive')) continue;
+              if (btn.disabled || btn.getAttribute('data-tone') === 'danger') continue;
               if (btn.closest('[data-page-inactive], [hidden]')) continue;
               const rect = btn.getBoundingClientRect();
               const style = window.getComputedStyle(btn);

@@ -31,7 +31,7 @@ DESIGN_ROOT = Path("output/design")
 
 # 清单条目 type 的合法取值。与 design-set.py 的 VALID_TYPES 保持一致；
 # 此处本地定义而不跨文件 import，避免 load_sibling 动态加载造成的循环依赖。
-VALID_TYPES = ("map", "system", "contract", "module")
+VALID_TYPES = ("map", "system", "contract", "module", "guide")
 
 # 固定结构的必填属性。值为“无”或“不适用”时视为明确声明，不视为缺失。
 REQUIRED_ATTRIBUTES = {
@@ -1232,6 +1232,45 @@ def _ancestor_name(node: dict[str, Any] | None, entity_type: str) -> str | None:
             return current.get("name")
         current = current.get("parent")
     return None
+
+
+def _compile_experience(project_root: Path, guide_entries: list[dict[str, Any]],
+                        pages: list[dict[str, Any]]) -> dict[str, Any]:
+    """汇总体验指南：只做非阻断信息，不写入 errors，也不改变 summary 键。"""
+    has_design_md = False
+    layout_pages: list[str] = []
+    for entry in guide_entries:
+        rel = entry.get("path")
+        if not isinstance(rel, str):
+            continue
+        path = (project_root / DESIGN_ROOT / rel).resolve()
+        if path.name == "DESIGN.md" and path.is_file():
+            has_design_md = True
+        if not path.is_file():
+            continue
+        try:
+            content = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for match in re.finditer(r"(?m)^###\s*页面布局[：:]\s*(.+?)\s*$", content):
+            name = match.group(1).strip()
+            if name and name not in layout_pages:
+                layout_pages.append(name)
+    design_pages = [
+        page.get("name").strip()
+        for page in pages
+        if isinstance(page, dict) and isinstance(page.get("name"), str) and page.get("name").strip()
+    ]
+    missing_pages = [name for name in design_pages if name not in layout_pages]
+    orphan_pages = [name for name in layout_pages if name not in design_pages]
+    return {
+        "has_design_md": has_design_md,
+        "layout_pages": layout_pages,
+        "missing_pages": missing_pages,
+        "orphan_pages": orphan_pages,
+    }
+
+
 def compile_index(project_root: Path, require_current_format: bool = False) -> dict[str, Any]:
     """从设计集清单列出的正式 Design 文件编译结构索引。
 
@@ -1303,6 +1342,12 @@ def compile_index(project_root: Path, require_current_format: bool = False) -> d
             merged["errors"].append({"code": "parse_error", "message": f"{rel}: {exc}", "file_id": fid})
             continue
         _merge_parsed(merged, parsed, fid, rel)
+    guide_entries = [
+        entry for entry in files
+        if isinstance(entry, dict) and entry.get("type") == "guide" and isinstance(entry.get("path"), str)
+    ]
+    if guide_entries:
+        merged["experience"] = _compile_experience(project_root, guide_entries, merged["pages"])
     _validate_contract_fields(project_root, merged, files)
     merged["summary"]["files"] = len(id_seen)
     merged["summary"]["errors"] = len(merged["errors"])

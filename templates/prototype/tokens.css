@@ -1,0 +1,165 @@
+:root {
+  color-scheme: light;
+  --font-sans: "LXGW Neo XiHei Screen Full", "LXGW Neo XiHei Screen", "LXGW Neo XiHei", "Source Han Sans SC", "Source Han Sans CN", "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  --font-number: "LXGW Neo XiHei Screen Full", "LXGW Neo XiHei Screen", "LXGW Neo XiHei", "Source Han Sans SC", "Source Han Sans CN", "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 16px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 28px;
+  --text-3xl: 36px;
+  --text-kpi: 56px;
+  --text-display: 48px;
+
+  --leading-title: 1.35;
+  --leading-body: 1.75;
+  --leading-compact: 1.45;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-9: 36px;
+  --space-10: 40px;
+  --space-11: 44px;
+  --space-12: 48px;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 999px;
+
+  --surface-canvas: #f3f6f9;
+  --surface-1: #ffffff;
+  --surface-2: #f8fafc;
+  --surface-3: #eef3f7;
+  --surface-raised: #ffffff;
+  --surface-inset: #e9eff5;
+
+  --text-primary: #18222f;
+  --text-secondary: #435061;
+  --text-tertiary: #687789;
+  --text-muted: #8b98a7;
+  --text-on-brand: #ffffff;
+
+  --border-subtle: #e2e8ef;
+  --border-strong: #c9d4df;
+  --border-accent: #9ab7e8;
+
+  --brand: #1f5fbf;
+  --brand-strong: #174b98;
+  --brand-soft: #e8f0fc;
+  --success: #147a58;
+  --success-soft: #e7f5ef;
+  --warning: #986000;
+  --warning-soft: #fff4df;
+  --danger: #bd3b3b;
+  --danger-soft: #fdecec;
+  --info: #1f5fbf;
+  --info-soft: #e8f0fc;
+
+  --chart-1: #2f6fed;
+  --chart-2: #0f9f8f;
+  --chart-3: #e8a23b;
+  --chart-4: #8368d8;
+  --chart-5: #d95c5c;
+  --chart-6: #2a9fc1;
+  --chart-7: #718294;
+  --chart-8: #c46b2f;
+
+  --shadow-1: 0 1px 2px rgba(30, 46, 62, .06);
+  --shadow-2: 0 10px 28px rgba(30, 46, 62, .12);
+  --shadow-dialog: 0 24px 64px rgba(18, 30, 44, .24);
+
+  --mark-accent: var(--brand);
+  --mark-accent-soft: var(--brand-soft);
+  --mark-accent-soft-2: var(--border-accent);
+  --mark-paper: var(--surface-1);
+  --mark-paper-2: var(--surface-2);
+  --mark-border: var(--border-subtle);
+  --mark-border-strong: var(--border-strong);
+  --mark-divider: var(--border-subtle);
+  --mark-text: var(--text-primary);
+  --mark-text-strong: var(--text-primary);
+  --mark-muted: var(--text-tertiary);
+  --mark-chip: var(--surface-3);
+  --mark-hover: var(--surface-2);
+  --mark-dot: var(--text-muted);
+  --mark-warning: var(--danger);
+  --mark-warning-soft: var(--danger-soft);
+  --mark-on-accent: var(--text-on-brand);
+  --mark-shadow: rgba(26, 43, 61, .18);
+  --mark-radius: var(--radius-lg);
+}
+
+[data-mode="cockpit"] {
+  color-scheme: dark;
+  --surface-canvas: #07111f;
+  --surface-1: #0d1b2e;
+  --surface-2: #12243a;
+  --surface-3: #17304b;
+  --surface-raised: #1b3a59;
+  --surface-inset: #091625;
+
+  --text-primary: #eef6ff;
+  --text-secondary: #b8cbe0;
+  --text-tertiary: #8ca8c4;
+  --text-muted: #6f8da9;
+  --text-on-brand: #03121f;
+
+  --border-subtle: rgba(150, 190, 230, .16);
+  --border-strong: rgba(150, 190, 230, .34);
+  --border-accent: rgba(76, 201, 240, .55);
+
+  --brand: #4cc9f0;
+  --brand-strong: #7ee0ff;
+  --brand-soft: rgba(76, 201, 240, .14);
+  --success: #4ade80;
+  --success-soft: rgba(74, 222, 128, .12);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, .12);
+  --danger: #fb7185;
+  --danger-soft: rgba(251, 113, 133, .12);
+  --info: #60a5fa;
+  --info-soft: rgba(96, 165, 250, .12);
+
+  --chart-1: #4cc9f0;
+  --chart-2: #4ade80;
+  --chart-3: #fbbf24;
+  --chart-4: #a78bfa;
+  --chart-5: #fb7185;
+  --chart-6: #38bdf8;
+  --chart-7: #94a3b8;
+  --chart-8: #f97316;
+
+  --shadow-1: none;
+  --shadow-2: none;
+  --shadow-dialog: 0 24px 64px rgba(0, 0, 0, .55);
+
+  --mark-accent: var(--brand);
+  --mark-accent-soft: var(--brand-soft);
+  --mark-accent-soft-2: var(--border-accent);
+  --mark-paper: var(--surface-2);
+  --mark-paper-2: var(--surface-3);
+  --mark-border: var(--border-strong);
+  --mark-border-strong: var(--border-strong);
+  --mark-divider: var(--border-subtle);
+  --mark-text: var(--text-primary);
+  --mark-text-strong: var(--text-primary);
+  --mark-muted: var(--text-secondary);
+  --mark-chip: var(--surface-3);
+  --mark-hover: var(--surface-raised);
+  --mark-dot: var(--text-tertiary);
+  --mark-warning: var(--danger);
+  --mark-warning-soft: var(--danger-soft);
+  --mark-on-accent: #03121f;
+  --mark-shadow: rgba(0, 0, 0, .5);
+}

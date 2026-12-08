@@ -1,64 +1,169 @@
-# Prototype 写作与契约参考
+# 原型写作与契约参考
 
-## 零构建工程与唯一编辑源
+## 目录
 
-复制 `$BUNDLE/templates/prototype/` 到 `output/prototype/`；工程采用零构建多文件 `.jsx` 运行时（React 19 + shadcn/Radix + Tailwind 浏览器运行时），无 `package.json`、`node_modules` 或 `dist/`，唯一入口为 `原型工具.bat`。
+- 输入与顺序
+- 工程与文件边界
+- 页面模块契约
+- 路由与壳层
+- 页签、路由与离页守卫
+- 角色、状态机与动作
+- 图表双轨
+- DOM 锚点契约
+- 自检与交付
+- D-5 边界
 
-- `vendor/`（`runtime.js` + `tailwind-browser.js` + `babel.min.js`）为预打包运行时，禁止手改；`src/` 为唯一业务编辑源。
-- **锁定壳层基建**：`index.html`、`src/App.jsx`、`src/main.jsx`、`src/styles/global.css`、`src/shared/ui/`、`src/shared/devcheck.js`、`src/shared/useHashRoute.js`、`src/theme/tokens.js` 由模板维护，业务项目禁止修改。
-- 业务页面放在 `src/modules/<模块>/*.jsx`。
-- 配置文件契约：
-  - `src/project.config.js`：`name` 为 Design 正式项目名（同步 `document.title` 与壳层 Brand，禁止「项目名称」「原型系统」）；`copyright` 保留页脚署名。
-  - `src/routes.jsx`：登记 `{ path, title, component, menu, module, parent, icon, roles, pinned }`；`title` 与 Design 页面名逐字一致；一级页 `menu: true`，下钻内页 `menu: false`；保留 `path: '*'` 兜底；Design 无首页时不注册 `/`。
-  - `src/workflow.js`：`states`（`{ label, tone }`）与 `actions`（`{ key, label, from, roles, primary, danger, confirm, disabledReason }`）逐条来自 Design；页面不写状态色映射与 `if/else` 按钮显隐。
-    - 每个 flow 的 `label` 等于 Design 的 `所属对象`。同一对象在多个模块出现同名时，用可选 `module` 字段写 Design 模块名消歧；新 8+7 项目必须保证 `label` 在项目内唯一或有 `module`。
-    - `states` 的键逐字复用状态清单的 `英文键`；`actions[].label` 逐字复用流转表的 `动作名`，禁止缩写、调换词序或省略括号说明。通用界面动作白名单为 `查询 / 重置 / 返回 / 取消 / 保存 / 查看 / 新建 / 编辑 / 导出`，这些动作不属于状态机动作，不参与逐字校验。
-    - 同一对象的多个状态机合并成一个比较集合；一个 flow 只能映射一个对象，多个对象共用流程时拆成多个 flow。
-  - `src/shared/role.jsx`：`ROLES` 来自 Design；`useRole()` 直接返回角色对象。
+## 输入与顺序
 
-## 页型 → 组件组合（常驻表，先查这里）
+原型是 Design 的直接下游。开始写页面前，按以下顺序读取：
 
-写页面前先按 `references/prototype-visual-craft.md`「页面设计判断」填四项判断，再据 `references/prototype-page-types.md` 判页型、选组件。下表给能力组合，不是固定版式；`templates/prototype/examples/` 只作组件组合参考，禁止整页复制为输出。
+1. `output/design/设计地图.md`、`output/design/设计集清单.json` 与目标模块的 `模块设计/*.md`，确认页面、字段、状态、角色、动作与数据范围。
+2. `output/design/体验指南/DESIGN.md`，它是生成前唯一风格输入：颜色、表面阶梯、字体字号、行高、间距圆角、组件外观、图表色板与局部模式覆写都以它为准。
+3. `output/design/体验指南/页面布局方案.md`，它给每页的界面模式、壳层、唯一焦点、动线、非对称配比、表面阶梯、图表策略与信息合并方式。
+4. 按任务用 `context-pack.py --stage prototype` 装载短卡。通常先装 `layout` 与 `hierarchy`，再按页面模式补 `surfaces`、`navigation`、`actions-and-forms`、`data-and-charts` 或 `polish-and-review`。
 
-| 页型 | 必用业务组件 | 推荐基础件 | 禁止 |
-|---|---|---|---|
-| 标准查询表格 | `QueryCard` + `SectionCard` + `DataTable`（新建/导出放卡片头部右上） | `Input`、`Select`、`Button` | 页面手写 `<table>`、页面操作压到底部横条 |
-| 轻量工具栏表格 | `Toolbar` + `SectionCard` + `DataTable` | `Input`、`Tabs` | 筛选项 ≥5 仍用 Toolbar |
-| 批量操作表格 | `DataTable(rowSelection)` + `BatchBar` | `Checkbox`、`AlertDialog` | 无选中仍常驻批量条 |
-| 多步骤表单 | `PageHeader` + `FormSection` + `ActionBar` | `Form`、`Steps`、`useDirtyGuard` | 单页塞 3 个以上主按钮 |
-| 配置分组表单 | `PageHeader` + 多个 `FormSection` + `ActionBar` | `Form`、`Switch`、`Radio`、`Tabs` | 无保存入口 |
-| 对象详情 | 审核类：`PageHeader` + `SplitWorkbench`（主区证据 + 侧区审核台）+ `FlowActions`；档案类：`PageHeader` + `DetailList` | `StatusTag`、`Card` | 用禁用输入框展示只读 |
-| 看板 | `MetricCard` + `SectionCard` + `Chart` | `Badge` | 图表超过 4 个、看板下钻 |
+PRD 只作冲突参考，冲突时以 Design 为准。High-impact 未决事实不能被原型静默拍板。
 
-查不到时按 `primitives/<name>.jsx` 直引，组件名以 `src/shared/ui/manifest.js` 为准。
+## 工程与文件边界
 
-## 共享 UI 导出分层
+首次生成时把 `$BUNDLE/templates/prototype/` 复制到 `output/prototype/`。工程是零构建、零 React、零 Babel、零 Tailwind、零 `vendor/`、零 `.jsx`、零外部 CDN 的纯原生 ES 模块工程。
 
-- `src/shared/ui/index.jsx` 只具名导出 39 项：17 个业务组件、5 个 hook、7 个 helper、10 个高频基础件（`Button`/`Input`/`Select`/`Card`/`Badge`/`Label`/`Table`/`Dialog`/`Tabs`/`Tooltip`）。禁止 `export *`。
-- 其余基础件按 `../../shared/ui/primitives/<name>.jsx` 直引；`primitives/` 内部互相引用只用相对路径。
-- 组件库已覆盖 65 个 shadcn 组件 + `result` / `upload` + `toaster`；页面里不手写基础控件，缺件先登记 `manifest.js` 再补。
+| 文件 | 职责 |
+|---|---|
+| `index.html` | 静态入口、`#app` 挂载点、`file://` 中文提示、外部 CSS/脚本引用 |
+| `tokens.css` | 原型唯一视觉变量源；落实 `DESIGN.md`，含 `[data-mode="cockpit"]` 深色覆写与 `--chart-1..8` |
+| `src/base.css` | 重置、中文排版、四种导航壳层、表格、表单、原生 `<dialog>`、Toast 与基础版面 |
+| `src/app.js` | `mountApp()`、页签状态机、角色切换、403/404、`data-page`/`data-primary`/`data-mode` 唯一输出 |
+| `src/shell.js` | 四种导航壳层与语义属性 |
+| `src/router.js` | `#/path?query`、同路径 query 更新、`setLeaveChecker(fn)`、`beforeunload` 互补、404 |
+| `src/role.js` | 角色、菜单可见性、路由访问与 403 视图 |
+| `src/workflow.js` | `{ key: { label, states, actions } }` 状态机数据与原生动作执行 |
+| `src/routes.js` | 路由表与 `pages` 页面模块映射 |
+| `src/project.config.js` | 项目名、短名、页脚、首页路径、默认壳层与角色 |
+| `src/pages/home.js` | 极简欢迎占位页，业务项目替换 |
+| `src/charts.js` | 离线 ECharts UMD 按需加载、主题读取、内联 SVG 辅助 |
+| `src/devcheck.js` | 浏览器本地自检；只输出控制台告警，不阻断渲染 |
+| `src/ui/` | 不超过 8 个无业务锚点的轻组件文件与 `README.md`；含 `icons.js` 内联 SVG 图标库 |
+| `mark/` | 旁挂标注运行时、样式和 `notes.md` |
+| `原型工具.bat` | 本地预览与 Cloudflare 上传入口 |
+| `public/favicon.svg`、`.gitignore` | 页签图标与忽略规则 |
 
-## 业务组件与 hook（同名同属性，新增件同样遵循）
+不得把 ECharts 默认放进基础模板；只有 BI 或驾驶舱页面需要交互图表时才复制 `templates/prototype-addons/charts/` 中的 `echarts.min.js`、`LICENSE`、`NOTICE` 到 `output/prototype/assets/`。
 
-`PageHeader`、`SectionCard`、`MetricCard`、`Toolbar`、`QueryCard`、`DataTable`、`DetailList`、`SplitWorkbench`、`StatusTag`、`FlowActions`、`BatchBar`、`RowActions`、`IconButton`、`FormSection`、`ActionBar`、`EmptyState`、`PageFooter`；`useRole`、`useShell`、`useFeedback`、`useDirtyGuard`、`useWorkflows`。属性表见 `skills/spm-prototype/SKILL.md` 与 `manifest.js`。
+`src/ui/icons.js` 提供 35～45 个统一线框内联 SVG 图标，导出 `icon(name, { size, className })` 与 `ICON_NAMES`。图标统一 `viewBox="0 0 20 20"`、`currentColor`、`1.75` 描边，零 CDN，且不输出任何业务锚点。导航优先读取 `route.icon`；页面 KPI、查询、新建、导出按钮和区块标题可直接调用 `icon()`。默认字体优先 `LXGW Neo XiHei Screen Full`，再回退思源黑体与微软雅黑，数字使用同一字体族并启用 `font-variant-numeric: tabular-nums`。
 
-## 图标、图表与表单
+## 页面模块契约
 
-- 图标只用 `lucide-react`（如 `ReceiptText`、`Plus`、`Download`），不引入其他图标库。
-- 图表统一 `Chart` + `chartPalette` + `chartAxis`（来自 `../../shared/ui` 或 `../../shared/charts/Chart.jsx`），色板取 CSS 变量，页面不写 hex。
-- 表单用 `src/shared/ui/form.jsx` 兼容层：`<Form form={form} layout="vertical" initialValues>`、`<Form.Item name label field rules valuePropName>`；控件 `Input`/`Input.TextArea`/`InputNumber`/`SelectControl`/`DatePicker`/`RangePicker`/`Radio`/`Switch`/`Checkbox`；`DatePicker picker="month"` 值为 `YYYY-MM`。
+页面模块位于 `src/pages/`，默认导出或具名导出 `mount(root, ctx)`：
+
+```js
+export function mount(root, ctx) {
+  root.innerHTML = `
+    <section class="section" data-mark-scope="筛选条件">
+      <label for="orderNo">订单编号</label>
+      <input id="orderNo" class="input" data-field="订单编号">
+      <button class="btn" data-tone="primary" data-operation="查询">查询</button>
+    </section>
+  `;
+  root.querySelector('[data-operation="查询"]').addEventListener('click', () => {
+    ctx.refresh();
+  });
+}
+```
+
+- `root` 是页面正文容器，不是页面根节点。页面根节点的 `data-page`、`data-primary`、`data-mode` 只由 `src/app.js` 输出，页面模块禁止手写。
+- `ctx` 提供 `route`、`search`、`role`、`roles`、`navigate(path)`、`setLeaveChecker(fn)`、`notify`、`confirmDialog`、`openModal`、`workflows`、`isActive()`、`getSearch()`、`getRole()` 与 `refresh()`。
+- 需要随 query 变化更新时导出 `update(root, ctx)`；需要重新显示后调整图表尺寸时导出 `activate(root, ctx)`。
+- 页面模块只写业务内容与业务事件，不在 `src/ui/` 中藏业务锚点，也不把整页封装成可复用组件。
+
+## 路由与壳层
+
+`src/routes.js` 的路由条目：
+
+```js
+{
+  path: '/orders',
+  title: '订单审核',
+  page: 'orders',
+  menu: true,
+  module: '订单管理',
+  parent: null,
+  roles: ['admin'],
+  pinned: true,
+  mode: 'operate',
+  icon: 'orders',
+  shell: 'sidebar'
+}
+```
+
+- `page` 是 `pages` 映射中的模块名，不使用 JSX 组件。
+- `mode` 取 `operate`、`bi`、`cockpit`；`shell` 取 `sidebar`、`topbar-switch-sidebar`、`topbar`、`cockpit`。
+- `icon` 可选，取 `src/ui/icons.js` 的 `ICON_NAMES`；未配置时壳层按 `mode` 与路径回退。
+- `menu: true` 的条目出现在导航；`pinned: true` 的条目作为固定首页页签；`path: '*'` 只用于 404 兜底。
+
+四种壳层：
+
+| `data-shell` | 使用场景 | 一级页标题 |
+|---|---|---|
+| `sidebar` | 默认操作型中后台 | 禁止主标题、副标题和返回按钮 |
+| `topbar-switch-sidebar` | 多系统入口 | 禁止主标题、副标题和返回按钮 |
+| `topbar` | 菜单少、层级浅 | 允许并应提供标题头 |
+| `cockpit` | 无侧栏全屏态势驾驶舱 | 允许并应提供标题头 |
+
+一级页标题按 D-4 = A 执行：有侧栏加页签形态一级页不渲染主标题，页面名由侧栏和页签表达；纯顶部导航与无侧栏驾驶舱应渲染标题头；内页一律有标题和返回。
+
+## 页签、路由与离页守卫
+
+- 页签最多 8 个，使用 `sessionStorage` 刷新恢复。
+- 打开第 9 个页签时，淘汰最早的非固定且非当前页签；固定页签与当前页不淘汰。
+- 非激活页签用 `[hidden]` 保留页面状态，不销毁页面实例。
+- 同路径 query 变更必须触发页面重渲染或 `update()`；`data-page` 仍只出现一次。
+- 关闭当前页签后回到相邻页签；没有相邻页签时回首页。
+- `setLeaveChecker(fn)` 覆盖 Hash 切换、页签切换/关闭、角色切换，并与 `beforeunload` 互补。脏表单存在时，任何离开动作先弹出原生确认 `<dialog>`。
+- 原生 `alert`/`confirm` 禁用；确认框使用 `confirmDialog`，短表单或自定义意见使用 `openModal`。
+- 所有打开的业务弹层必须是 `<dialog role="dialog">`，并同时具备 `[data-dialog-title]`、`[data-dialog-close]`、`[data-dialog-footer]`。
+
+## 角色、状态机与动作
+
+- `src/role.js` 的 `ROLES` 来自 Design。无权限菜单和按钮直接隐藏，不渲染禁用态。
+- 直达受限路由显示 `[data-result="403"]`；未知路由显示 `[data-result="404"]`。
+- `src/workflow.js` 的数据形状固定为 `{ key: { label, states, actions } }`。`states` 的键复用 Design 英文状态键，`actions[].label` 复用 Design 动作名。
+- 流转动作通过 `runAction()` 执行：`confirm !== false` 时调用原生确认 `<dialog>`；`confirm: false` 表示自定义弹窗接管确认，避免双确认；成功后调用 `notify(action.successMessage, 'success')`。
+- 通用界面动作（查询、重置、返回、取消、保存、查看、新建、编辑、导出）不属于状态机动作。
+
+## 图表双轨
+
+- 迷你趋势、进度、徽标与轻量指示使用 `src/charts.js` 的零依赖内联 SVG 辅助，如 `sparkline()`、`progressBar()`、`progressRing()`。
+- BI 与驾驶舱交互图使用本地离线 ECharts UMD 单文件：
+
+```text
+templates/prototype-addons/charts/echarts.min.js
+  -> output/prototype/assets/echarts.min.js
+```
+
+- `src/charts.js` 用 `new URL('../assets/echarts.min.js', import.meta.url)` 创建 `<script>`，返回同一个幂等 Promise 缓存，`onload` 后读 `globalThis.echarts`。
+- 禁止 `import * as echarts from './assets/echarts.min.js'`、重复注入脚本、外部 CDN 或 `echarts.esm.min.mjs` 路线。
+- 图表主题必须读取页面根节点的 `getComputedStyle`：`--chart-1..8`、`--text-*`、`--surface-*`、`--border-*`。`[data-mode="cockpit"]` 自动读深色覆写值。
+- 无图表项目不复制 ECharts；基础模板不默认携带图表运行库。
 
 ## DOM 锚点契约（唯一权威定义）
 
-- `data-page` + `data-primary`：由 `src/App.jsx` 页签容器输出，值取 `route.title`；非激活页签用 `data-page-inactive`，同一时刻只有 1 个 `[data-page]`。
-- `data-field`：`DataTable` 列头/单元格、`DetailList`、`Form.Item` 自动输出（`field ?? dataIndex ?? label`）；表格英文 `dataIndex` 必须显式写中文 `field`。
-- `data-operation`：所有业务按钮由组件自动输出（`operation ?? label ?? 文本`）。
-- `data-state`：`StatusTag` 输出状态中文名。
-- `data-mark-scope`：`SectionCard` / `FormSection` / `DetailList` / `QueryCard` / `Toolbar` / 弹层按区块标题输出，供标注浮窗匹配同名区块。
-- `data-role-switch` / `data-role-option`：顶栏角色切换触发器与选项。
-- **硬禁止**：`src/modules/` 严禁手写上述 `data-*` 锚点，`prototype-consistency-check.py` 会以 `manual_dom_anchor` 阻断。
+- `data-page` + `data-primary` + `data-mode`：由 `src/app.js` 的页面容器唯一输出；同一时刻只有一个可见 `[data-page]`；非激活页使用 `data-page-inactive`。
+- `data-field`：页面 HTML 手写在字段展示元素或表单控件上；表单控件必须带 `data-field`，原生 `<label for>` 与控件用 `id` 关联。
+- `data-operation`：所有业务按钮手写；值为 Design 操作名。UI 级按钮（页签、导航、角色切换、弹层关闭、确认框按钮）用 `data-ignore-anchor="true"`，不参与 Mark 匹配。
+- `data-state`：状态标记元素手写，仅供本地自检与审查，不作为 Mark 匹配键。
+- `data-mark-scope`：页面区块或弹层容器手写，值为区块标题或弹窗标题。
+- **唯一性**：同一 `[data-mark-scope]` 内同类交互锚点及 `<th>`/`<dt>` 表头锚点不重复；允许跨 `[data-mark-scope]` 重名，由 Mark 第 4 段消歧；表格体 `<td>` 与行内操作允许循环重复。
+- **禁止**：页面模块手写 `data-page`；`src/ui/` 输出 `data-page`、`data-field`、`data-operation`、`data-state`；为追求角标数量合并多个控件的规则。
 
-## 自检与一致性
+## 自检与交付
 
-- `src/shared/devcheck.js` 在本地预览启用 12 项检查与原生弹窗拦截；线上静默。
-- 交付前运行 `python $BUNDLE/scripts/python/prototype-consistency-check.py --project-root .`，再运行 `node $BUNDLE/scripts/prototype-inspect.mjs --project-root .`；脚本退出 `0` 不替代人工语义核对。
+1. 双击 `output/prototype/原型工具.bat`，选择 `1. 本地预览`。不能直接双击 `index.html`，浏览器会拦截本地 ES 模块；模板会显示中文引导。
+2. 遍历全部路由、全部角色、关键弹层与折叠态；console 零 error，`devcheck.js` 零告警，1440×900 无横向溢出。
+3. 运行 `python $BUNDLE/scripts/python/prototype-consistency-check.py --project-root .`，冲突时先修业务页面或 Design。
+4. 运行 `node $BUNDLE/scripts/prototype-inspect.mjs --project-root .`，把 `issues` 与 `visual` 只读测量分开看；脚本退出 `0` 不等于业务语义或审美通过。
+5. 更新 `.workflow/status.json` 的 `current_stage=prototype`，并用 `design-set.py record-inputs --artifact prototype` 登记全部 `GUI-*` 与业务输入；漏登任一 `type == "guide"` 的 `GUI-*` 会被拒绝。
+
+## D-5 边界
+
+`2.2.0` 只面向新建原生原型。检测到旧 `routes.jsx` 与 `vendor/runtime.js` 时，按 2.1.x 旧模板项目处理，提示人工决定迁移或沿用旧版本分支；不在新工程内同时维护 React 与原生双栈。

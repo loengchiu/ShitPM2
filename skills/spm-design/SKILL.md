@@ -15,10 +15,13 @@ output/design/
 ├── 设计集清单.json      机器定位：稳定 ID、路径、类型、依赖、指纹、决策状态（不承载第二套产品事实）
 ├── 系统级基线/          删除某模块后仍成立：系统边界、核心对象、生命周期、角色、权限、数据范围
 ├── 跨模块契约/          只在模块交接时成立：触发、输入输出、状态衔接、失败和人工处理
-└── 模块设计/            只影响一个模块内部：模块流程、页面、字段、操作、局部状态、规则、异常和验收
+├── 模块设计/            只影响一个模块内部：模块流程、页面、字段、操作、局部状态、规则、异常和验收
+└── 体验指南/            仅含原型目标时：生成前风格输入 DESIGN.md 与逐页 页面布局方案.md（guide / GUI-*）
 ~~~
 
 不再生成 design.md、decision-notes.md、确认标记或合并视图。每项正式事实只有一个归属处；判断方法：删除某模块后仍成立放系统级基线，只在交接时成立放跨模块契约，只影响一个模块内部放模块设计。
+
+`体验指南/` 不是产品事实层：它只决定原型怎么呈现风格与版面，不能承载业务规则、字段口径、权限或状态。纯 PRD 项目完全跳过；含 Prototype 目标时，`simple` 模式写 `DESIGN.md` 与 10 行紧凑布局方案，`full` 模式写完整 `DESIGN.md` 与 15 行布局方案及 ASCII 线框。两份文件分别登记为 `GUI-001`（`DESIGN.md`）和 `GUI-002`（`页面布局方案.md`，`depends_on: ["GUI-001"]`），`type` 均为 `guide`。
 
 Design 正文是 PRD 和 Prototype 的唯一产品事实源；设计地图与设计集清单只负责正式文件组织、定位、依赖和指纹，不承载第二套产品事实，也不新增统一事实清单。PRD 和 Prototype 只能承接 Design，不得各自补写会改变产品语义的事实。如果发现下游与 Design 冲突，必须回到 Design 修正。
 
@@ -81,6 +84,12 @@ python $BUNDLE/scripts/python/context-pack.py --bundle-root $BUNDLE --project-ro
 
 ~~~text
 python $BUNDLE/scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage design --mode <simple|full> --pass writing --pack design-verification
+~~~
+
+项目含 Prototype 目标、需要规划体验指南时，按需追加独立 pack；PRD-only 项目不装载：
+
+~~~text
+python $BUNDLE/scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage design --mode <simple|full> --pass writing --pack design-experience
 ~~~
 
 完成条件：当前动作所需 pass 已成功装载；每个实际适用的专项规则均在规则包中，不适用项未机械展开。
@@ -189,6 +198,7 @@ PRD 和 Prototype 只能承接 Design 正文中的已确认事实，不得自行
 - output/design/系统级基线/：系统级事实；
 - output/design/跨模块契约/：跨模块交接；
 - output/design/模块设计/：每个业务模块一个文件（或模块目录下按子领域拆分）。
+- output/design/体验指南/（仅含 Prototype 目标时）：`DESIGN.md`（生成前风格唯一输入，七段必填）与 `页面布局方案.md`（每页固定 `### 页面布局：<页面名>`，`simple` 10 行、`full` 15 行并附 ASCII 线框）。
 
 完成条件：设计地图、设计集清单和所有适用的系统级基线、跨模块契约、模块设计文件均已创建；每项正式事实只有一个归属处。
 
@@ -212,15 +222,17 @@ check 失败时按工具输出的错误项逐条修正（错误类型以工具�
 ~~~text
 # 单文件修改：先读取 stage-single 返回的 staged_path，再只写该路径
 python $BUNDLE/scripts/python/design-set.py stage-single --project-root . --id <ID>
-python $BUNDLE/scripts/python/design-set.py commit-single --project-root . --semantic <fact|organization>
+python $BUNDLE/scripts/python/design-set.py commit-single --project-root . --semantic <fact|organization|experience>
 
 # 多文件修改：只写 begin 创建的 staged 目录中的目标文件
 python $BUNDLE/scripts/python/design-set.py begin --project-root . --ids <ID1> <ID2> [...]
-python $BUNDLE/scripts/python/design-set.py commit --project-root . --semantic <fact|organization>
+python $BUNDLE/scripts/python/design-set.py commit --project-root . --semantic <fact|organization|experience>
 
 # 任一事务中断或检查失败
 python $BUNDLE/scripts/python/design-set.py recover --project-root .
 ~~~
+
+`--semantic experience` 只允许提交全部为 `type: "guide"` 的文件，混入业务文件会被退出码 2 阻断；合法提交只标记 Prototype，不触碰 PRD。体验指南变化不进入 `fact` / `organization` 事务。
 
 完成条件：首次生成通过 `check`；局部修改通过对应事务提交且不存在活动事务；失败时已恢复到旧完整集合或完成可校验的新集合。
 

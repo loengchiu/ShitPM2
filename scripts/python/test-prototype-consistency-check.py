@@ -52,15 +52,13 @@ DESIGN = """# 测试系统 Design
 | 已完成 | 已结单 | — | — | — | 终态 |
 """
 
-DEFAULT_ROUTES = """import { ListOrdered } from 'lucide-react';
-import Home from './modules/home/Home.jsx';
-import Orders from './modules/orders/Orders.jsx';
-import NotFound from './shared/NotFound.jsx';
+DEFAULT_ROUTES = """import home from './pages/home.js';
+import orders from './pages/orders.js';
 
 export const routes = [
-  { path: '/', title: '首页', component: Home, menu: true, module: null, pinned: true },
-  { path: '/orders', title: '订单列表', component: Orders, menu: true, module: '测试', icon: <ListOrdered /> },
-  { path: '*', title: '页面不存在', component: NotFound, menu: false },
+  { path: '/home', title: '首页', page: 'home', menu: true, module: null, pinned: true },
+  { path: '/orders', title: '订单列表', page: 'orders', menu: true, module: '测试' },
+  { path: '*', title: '页面不存在', page: null, menu: false },
 ];
 """
 
@@ -136,7 +134,7 @@ def write_fixture(
 
     src = root / "output" / "prototype" / "src"
     src.mkdir(parents=True, exist_ok=True)
-    (src / "routes.jsx").write_text(routes if routes is not None else DEFAULT_ROUTES, encoding="utf-8")
+    (src / "routes.js").write_text(routes if routes is not None else DEFAULT_ROUTES, encoding="utf-8")
     if workflow is not None:
         (src / "workflow.js").write_text(workflow, encoding="utf-8")
     result = run(INDEX, "compile", "--project-root", str(root))
@@ -159,17 +157,20 @@ def test_valid_routes_and_workflow_pass() -> None:
         check(set(data["classification"]) == {"deterministic_conflicts"}, result.stdout)
         check(data["summary"]["deterministic_conflicts"] == 0, result.stdout)
         check(data["exit_reason"] == "no_static_conflict", result.stdout)
-        check("/" in data["source"]["shell_home_routes"], result.stdout)
+        check("/home" in data["source"]["shell_home_routes"], result.stdout)
 
 
 def test_unregistered_route_and_missing_title_are_conflicts() -> None:
     with tempfile.TemporaryDirectory(prefix="spm-pcc-") as name:
         root = Path(name)
-        write_fixture(root, routes="""export const routes = [
-  { path: '/evil', title: '未授权页面', component: Evil, module: '测试' },
-  { path: '/no-title', element: <Orders /> },
+        write_fixture(
+            root,
+            routes="""export const routes = [
+  { path: '/evil', title: '未授权页面', page: 'evil', module: '测试' },
+  { path: '/no-title' },
 ];
-""")
+""",
+        )
         result = run(CHECK, "--project-root", str(root))
         data = payload(result)
         check(result.returncode == 1, result.stdout)
@@ -220,12 +221,12 @@ def test_workflow_absent_is_allowed_for_simple_prototype() -> None:
         check(data["summary"]["deterministic_conflicts"] == 0, result.stdout)
 
 
-def test_compact_routes_and_jsx_props_parse_cleanly() -> None:
+def test_compact_routes_parse_cleanly() -> None:
     with tempfile.TemporaryDirectory(prefix="spm-pcc-") as name:
         root = Path(name)
         write_fixture(
             root,
-            routes="export const routes=[{path:'/orders',title:'订单列表',icon:<OrderedListOutlined style={{fontSize:16}} />,component:Orders},{path:'/evil',title:'未授权页',component:Evil}];",
+            routes="export const routes=[{path:'/orders',title:'订单列表',page:'orders'},{path:'/evil',title:'未授权页',page:'evil'}];",
         )
         result = run(CHECK, "--project-root", str(root))
         data = payload(result)
@@ -237,15 +238,18 @@ def test_compact_routes_and_jsx_props_parse_cleanly() -> None:
 def test_demo_fixture_route_is_skipped() -> None:
     with tempfile.TemporaryDirectory(prefix="spm-pcc-") as name:
         root = Path(name)
-        write_fixture(root, routes="""export const routes = [
-  { path: '/orders', title: '订单列表', component: Orders, module: '测试' },
-  { path: '/demo-detail', title: '商户详情', component: DetailDemo, module: 'demo' },
-  { path: '*', title: '页面不存在', component: NotFound, menu: false },
+        write_fixture(
+            root,
+            routes="""export const routes = [
+  { path: '/orders', title: '订单列表', page: 'orders', module: '测试' },
+  { path: '/demo-detail', title: '商户详情', page: 'detail-demo', module: 'demo' },
+  { path: '*', title: '页面不存在', page: null, menu: false },
 ];
-""")
-        demo_dir = root / "output" / "prototype" / "src" / "modules" / "demo"
+""",
+        )
+        demo_dir = root / "output" / "prototype" / "src" / "pages" / "demo"
         demo_dir.mkdir(parents=True, exist_ok=True)
-        (demo_dir / "DetailDemo.jsx").write_text("export default function DetailDemo() { return null; }\n", encoding="utf-8")
+        (demo_dir / "detail-demo.js").write_text("export default null;\n", encoding="utf-8")
         result = run(CHECK, "--project-root", str(root))
         data = payload(result)
         check(result.returncode == 0, result.stdout)
@@ -270,18 +274,29 @@ def test_fatal_inputs_and_malformed_workflow() -> None:
         check("unrecognized arguments: --module" in result.stderr, result.stderr)
 
 
-def test_manual_dom_anchor_is_conflict_and_allowed_attrs_pass() -> None:
+def test_manual_data_page_is_conflict_and_business_anchors_pass() -> None:
     with tempfile.TemporaryDirectory(prefix="spm-pcc-") as name:
         root = Path(name)
         write_fixture(root)
-        orders_dir = root / "output" / "prototype" / "src" / "modules" / "orders"
+        orders_dir = root / "output" / "prototype" / "src" / "pages"
         orders_dir.mkdir(parents=True, exist_ok=True)
-        orders_file = orders_dir / "Orders.jsx"
+        orders_file = orders_dir / "orders.js"
         orders_file.write_text(
-            "export default function Orders() {\n"
+            "export function mount() {\n"
             "  // data-field=\"注释允许\"\n"
-            "  const hint = 'string data-operation=\"x\"';\n"
-            "  return <div data-ignore-anchor=\"true\" data-document=\"doc-1\">{hint}</div>;\n"
+            "  const html = `\n"
+            "    <section data-mark-scope=\"筛选条件\">\n"
+            "      <input data-field=\"订单编号\">\n"
+            "      <button data-operation=\"查询\">查询</button>\n"
+            "      <span data-state=\"待处理\">待处理</span>\n"
+            "      <span data-field=\"${dynamicField}\">动态字段</span>\n"
+            "    </section>\n"
+            "    <section data-mark-scope=\"订单列表\">\n"
+            "      <th data-field=\"订单编号\">订单编号</th>\n"
+            "      <td data-field=\"订单编号\">A001</td>\n"
+            "      <td data-field=\"订单编号\">A002</td>\n"
+            "    </section>\n"
+            "  `;\n"
             "}\n",
             encoding="utf-8",
         )
@@ -291,8 +306,8 @@ def test_manual_dom_anchor_is_conflict_and_allowed_attrs_pass() -> None:
         check(clean_data["summary"]["deterministic_conflicts"] == 0, clean_res.stdout)
 
         orders_file.write_text(
-            "export default function Orders() {\n"
-            "  return <div data-field=\"订单编号\">123</div>;\n"
+            "export function mount() {\n"
+            "  const html = `<section data-mark-scope=\"筛选条件\"><input data-page=\"订单列表\"></section>`;\n"
             "}\n",
             encoding="utf-8",
         )
@@ -301,9 +316,57 @@ def test_manual_dom_anchor_is_conflict_and_allowed_attrs_pass() -> None:
         check(bad_res.returncode == 1, bad_res.stdout)
         conflicts = bad_data["classification"]["deterministic_conflicts"]
         check(
-            any(c["code"] == "manual_dom_anchor" and c["name"] == "data-field" and c["line"] == 2 for c in conflicts),
+            any(c["code"] == "manual_data_page" and c["line"] == 2 for c in conflicts),
             str(conflicts),
         )
+
+
+def test_duplicate_scope_anchor_and_ui_anchor_are_conflicts() -> None:
+    with tempfile.TemporaryDirectory(prefix="spm-pcc-") as name:
+        root = Path(name)
+        write_fixture(root)
+        pages_dir = root / "output" / "prototype" / "src" / "pages"
+        pages_dir.mkdir(parents=True, exist_ok=True)
+        (pages_dir / "orders.js").write_text(
+            "export function mount() {\n"
+            "  const html = `<section data-mark-scope=\"筛选条件\">"
+            "<input data-field=\"订单编号\"><button data-field=\"订单编号\">重复</button>"
+            "</section>`;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        ui_dir = root / "output" / "prototype" / "src" / "ui"
+        ui_dir.mkdir(parents=True, exist_ok=True)
+        (ui_dir / "input.js").write_text(
+            "export function makeInput(label) {\n"
+            "  return `<input data-field=\"${label}\">`;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        result = run(CHECK, "--project-root", str(root))
+        data = payload(result)
+        check(result.returncode == 1, result.stdout)
+        conflicts = data["classification"]["deterministic_conflicts"]
+        check(any(item["code"] == "duplicate_anchor_in_scope" for item in conflicts), str(conflicts))
+        check(any(item["code"] == "ui_dom_anchor" and item["name"] == "data-field" for item in conflicts), str(conflicts))
+
+
+def test_legacy_react_project_is_blocked() -> None:
+    with tempfile.TemporaryDirectory(prefix="spm-pcc-") as name:
+        root = Path(name)
+        write_fixture(root)
+        routes_path = root / "output" / "prototype" / "src" / "routes.js"
+        legacy_routes_path = routes_path.with_suffix(".jsx")
+        legacy_routes_path.write_text(routes_path.read_text(encoding="utf-8"), encoding="utf-8")
+        routes_path.unlink()
+        vendor_dir = root / "output" / "prototype" / "vendor"
+        vendor_dir.mkdir(parents=True, exist_ok=True)
+        (vendor_dir / "runtime.js").write_text("// legacy runtime\n", encoding="utf-8")
+        result = run(CHECK, "--project-root", str(root))
+        data = payload(result)
+        check(result.returncode == 2, result.stdout + result.stderr)
+        check(data["exit_reason"] == "fatal_input_error", result.stdout)
+        check("2.1.x" in data["error"], result.stdout)
 
 
 CURRENT_DESIGN = """# 测试系统 Design
@@ -413,10 +476,12 @@ def main() -> int:
         test_unregistered_route_and_missing_title_are_conflicts,
         test_unknown_workflow_state_and_operation_are_conflicts,
         test_workflow_absent_is_allowed_for_simple_prototype,
-        test_compact_routes_and_jsx_props_parse_cleanly,
+        test_compact_routes_parse_cleanly,
         test_demo_fixture_route_is_skipped,
         test_fatal_inputs_and_malformed_workflow,
-        test_manual_dom_anchor_is_conflict_and_allowed_attrs_pass,
+        test_manual_data_page_is_conflict_and_business_anchors_pass,
+        test_duplicate_scope_anchor_and_ui_anchor_are_conflicts,
+        test_legacy_react_project_is_blocked,
         test_current_format_state_and_action_drift_are_conflicts,
         test_current_format_generic_action_label_is_whitelisted,
     ]

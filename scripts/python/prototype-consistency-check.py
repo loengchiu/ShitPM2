@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Prototype 与 Design 的确定性一致性检查。
 
-在零构建 + 共享组件自动输出 DOM 锚点架构下，静态脚本只做低误报的确定性比对：
-校验 `routes.jsx` / `routes.js` 路由页面与 `workflow.js` 状态/动作是否全部落在已验证 Design Index 授权集合内。
+纯原生轻原型架构下，静态脚本只做低误报的确定性比对：
+校验 `routes.js` 路由页面与 `workflow.js` 状态/动作是否全部落在已验证 Design Index 授权集合内，
+并核对业务页手写 DOM 锚点、`data-page` 唯一输出方与同 `[data-mark-scope]` 内锚点唯一性。
+所有输出都是只读差异清单，脚本不提供 `--fix`，也不写任何产品文件。
 """
 
 from __future__ import annotations
@@ -18,9 +20,24 @@ from shared_md import load_sibling
 
 
 EXCLUDED_DIRS = {".pages-upload", "dist", "node_modules", "prototype-p0", "vendor"}
-FIXTURE_SOURCE_PREFIXES = ("modules/demo/",)
+FIXTURE_SOURCE_PREFIXES = ("pages/demo/",)
 CLASSIFICATION_TYPES = ("deterministic_conflicts",)
-MANUAL_ANCHOR_RE = re.compile(r"(?<![A-Za-z0-9_-])(data-(?:page|field|operation|state))\s*=")
+ANCHOR_ATTRS = {
+    "data-page": "page",
+    "data-field": "field",
+    "data-operation": "operation",
+    "data-state": "state",
+    "data-mark-scope": "mark-scope",
+}
+HTML_TAG_RE = re.compile(
+    r'<(/?)([A-Za-z][A-Za-z0-9:-]*)((?:"[^"]*"|\'[^\']*\'|[^>"\'])*?)(/?)>',
+    re.S,
+)
+HTML_ATTR_RE = re.compile(r'([A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*"([^"]*)"')
+VOID_TAGS = {
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+    "meta", "param", "source", "track", "wbr",
+}
 GENERIC_ACTION_LABELS = {"查询", "重置", "返回", "取消", "保存", "查看", "新建", "编辑", "导出"}
 
 
@@ -117,38 +134,66 @@ def _strip_js_comments(text: str) -> str:
     return "".join(output)
 
 
-def _strip_comments_and_strings(text: str) -> str:
-    clean = _strip_js_comments(text)
-    output: list[str] = []
-    state = "normal"
-    escaped = False
-    for ch in clean:
-        if state == "normal":
-            output.append(ch)
-            if ch == "'":
-                state = "single"
-            elif ch == '"':
-                state = "double"
-            elif ch == "`":
-                state = "template"
+def _relative_source(path: Path, root: Path) -> str:
+    return path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
+
+
+def _scan_html_anchors(text: str) -> list[dict[str, Any]]:
+    """从模板/字符串中的 HTML 片段提取五类锚点。
+
+    只按标签栈推断当前 `[data-mark-scope]`；含 `${...}` 动态取值的锚点不参与
+    静态字面量集合，由 `workflow.js` 与浏览器 `devcheck.js` 兜底。
+    """
+    records: list[dict[str, Any]] = []
+    stack: list[tuple[str, str | None]] = []
+
+    def current_scope() -> str:
+        for _, scope in reversed(stack):
+            if scope:
+                return scope
+        return "__page__"
+
+    for match in HTML_TAG_RE.finditer(text):
+        closing, tag_name, attrs_text, self_closing = match.groups()
+        tag = tag_name.lower()
+        if closing:
+            for index in range(len(stack) - 1, -1, -1):
+                if stack[index][0] == tag:
+                    del stack[index:]
+                    break
             continue
-        output.append("\n" if ch == "\n" else " ")
-        if escaped:
-            escaped = False
-        elif ch == "\\":
-            escaped = True
-        elif (state == "single" and ch == "'") or (state == "double" and ch == '"') or (state == "template" and ch == "`"):
-            state = "normal"
-    return "".join(output)
+        attrs = {name.lower(): value for name, value in HTML_ATTR_RE.findall(attrs_text)}
+        scope_at_tag = current_scope()
+        line_no = text.count("\n", 0, match.start()) + 1
+        in_table_body = tag in {"td", "dd"} or any(item in {"td", "dd"} for item, _ in stack)
+        for attr_name, kind in ANCHOR_ATTRS.items():
+            if attr_name not in attrs:
+                continue
+            value = attrs[attr_name].strip()
+            dynamic = "${" in value
+            records.append({
+                "kind": kind,
+                "value": value,
+                "element": tag,
+                "scope": attrs.get("data-mark-scope", "").strip() or scope_at_tag,
+                "dynamic": dynamic,
+                "in_table_body": in_table_body,
+                "line": line_no,
+            })
+        if self_closing or tag in VOID_TAGS:
+            continue
+        stack.append((tag, attrs.get("data-mark-scope", "").strip() or None))
+    return records
 
 
-def _find_manual_dom_anchors(proto_src: Path, root: Path) -> list[dict[str, Any]]:
-    modules_dir = proto_src / "modules"
-    if not modules_dir.is_dir():
+def _scan_page_anchor_conflicts(proto_src: Path, root: Path) -> list[dict[str, Any]]:
+    """业务页：允许手写 field/operation/state/mark-scope，禁止 data-page，收敛同作用域唯一性。"""
+    pages_dir = proto_src / "pages"
+    if not pages_dir.is_dir():
         return []
     conflicts: list[dict[str, Any]] = []
-    for path in sorted(modules_dir.rglob("*")):
-        if not path.is_file() or path.suffix.lower() not in {".js", ".jsx", ".ts", ".tsx"}:
+    for path in sorted(pages_dir.rglob("*")):
+        if not path.is_file() or path.suffix.lower() not in {".js", ".mjs", ".html"}:
             continue
         if any(part in EXCLUDED_DIRS for part in path.parts):
             continue
@@ -158,19 +203,162 @@ def _find_manual_dom_anchors(proto_src: Path, root: Path) -> list[dict[str, Any]
         try:
             raw_text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
-            raise ValueError(f"业务源码无法读取: {path}: {exc}") from exc
-        clean = _strip_comments_and_strings(raw_text)
-        rel_root = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
-        for match in MANUAL_ANCHOR_RE.finditer(clean):
-            attr = match.group(1)
-            line_no = clean.count("\n", 0, match.start()) + 1
+            raise ValueError(f"业务页面源码无法读取: {path}: {exc}") from exc
+        clean = _strip_js_comments(raw_text)
+        rel_root = _relative_source(path, root)
+        records = _scan_html_anchors(clean)
+        seen: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for record in records:
+            if record["kind"] == "page":
+                conflicts.append(_item(
+                    "manual_data_page",
+                    "业务页面禁止手写 data-page（只能由路由壳层唯一输出）",
+                    entity_type="anchor",
+                    name="data-page",
+                    source=rel_root,
+                    extra={"line": record["line"], "value": record["value"]},
+                ))
+                continue
+            if record["kind"] == "mark-scope" or record["dynamic"] or record["in_table_body"]:
+                continue
+            if not record["value"]:
+                continue
+            key = (record["scope"], record["kind"], record["value"])
+            previous = seen.get(key)
+            if previous is None:
+                seen[key] = record
+                continue
             conflicts.append(_item(
-                "manual_dom_anchor",
-                f"业务页面禁止手写 DOM 锚点属性 {attr}（应由壳层或共享组件自动输出）",
+                "duplicate_anchor_in_scope",
+                f"同一 [data-mark-scope]“{record['scope']}”内 {record['kind']} 锚点“{record['value']}”重复",
                 entity_type="anchor",
-                name=attr,
+                name=record["value"],
                 source=rel_root,
-                extra={"line": line_no},
+                extra={
+                    "scope": record["scope"],
+                    "anchor": record["kind"],
+                    "line": record["line"],
+                    "previous_line": previous["line"],
+                },
+            ))
+    return conflicts
+
+
+def _scan_ui_anchor_conflicts(proto_src: Path, root: Path) -> list[dict[str, Any]]:
+    """薄基建层：`src/ui/` 禁止输出任何业务锚点。"""
+    ui_dir = proto_src / "ui"
+    if not ui_dir.is_dir():
+        return []
+    conflicts: list[dict[str, Any]] = []
+    for path in sorted(ui_dir.rglob("*")):
+        if not path.is_file() or path.suffix.lower() not in {".js", ".mjs", ".html"}:
+            continue
+        try:
+            raw_text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ValueError(f"共享 UI 源码无法读取: {path}: {exc}") from exc
+        clean = _strip_js_comments(raw_text)
+        rel_root = _relative_source(path, root)
+        for record in _scan_html_anchors(clean):
+            attr_name = next(
+                (name for name, kind in ANCHOR_ATTRS.items() if kind == record["kind"]),
+                record["kind"],
+            )
+            conflicts.append(_item(
+                "ui_dom_anchor",
+                f"共享 UI 层禁止输出业务锚点 {attr_name}（业务锚点只能由 src/pages/ 手写）",
+                entity_type="anchor",
+                name=attr_name,
+                source=rel_root,
+                extra={"line": record["line"], "value": record["value"]},
+            ))
+    return conflicts
+
+
+def _page_file_for_route(proto_src: Path, route: dict[str, Any]) -> Path | None:
+    page_name = route.get("page") or route.get("component")
+    if not isinstance(page_name, str) or not page_name.strip():
+        return None
+    for subdir in (proto_src / "pages", proto_src / "pages" / "demo"):
+        for suffix in (".js", ".mjs", ".html"):
+            candidate = subdir / f"{page_name.strip()}{suffix}"
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def _scan_missing_page_anchors(
+    proto_src: Path,
+    routes: list[dict[str, Any]],
+    index: dict[str, Any],
+    root: Path,
+) -> list[dict[str, Any]]:
+    """Design 页面已声明字段或操作，但页面模块完全没有任何对应锚点时给出低误报提示。"""
+    index_pages = {
+        str(page.get("name", "")).strip(): page
+        for page in index.get("pages", [])
+        if isinstance(page, dict) and str(page.get("name", "")).strip()
+    }
+    conflicts: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for route in routes:
+        if route.get("path") == "*":
+            continue
+        title = str(route.get("title") or "").strip()
+        page_data = index_pages.get(title)
+        if page_data is None:
+            continue
+        blocks = page_data.get("blocks") if isinstance(page_data.get("blocks"), list) else []
+        expected_fields = {
+            str(field.get("name", "")).strip()
+            for block in blocks
+            if isinstance(block, dict)
+            for field in block.get("fields", [])
+            if isinstance(field, dict) and str(field.get("name", "")).strip()
+        }
+        expected_operations = {
+            str(operation.get("name", "")).strip()
+            for block in blocks
+            if isinstance(block, dict)
+            for operation in block.get("operations", [])
+            if isinstance(operation, dict) and str(operation.get("name", "")).strip()
+        }
+        if not expected_fields and not expected_operations:
+            continue
+        page_file = _page_file_for_route(proto_src, route)
+        if page_file is None:
+            continue
+        rel_src = page_file.relative_to(proto_src).as_posix()
+        if rel_src.startswith(FIXTURE_SOURCE_PREFIXES):
+            continue
+        try:
+            clean = _strip_js_comments(page_file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ValueError(f"业务页面源码无法读取: {page_file}: {exc}") from exc
+        records = _scan_html_anchors(clean)
+        kinds = {record["kind"] for record in records if not record["dynamic"]}
+        rel_root = _relative_source(page_file, root)
+        for kind, expected, label in (
+            ("field", expected_fields, "字段"),
+            ("operation", expected_operations, "操作"),
+        ):
+            if not expected or kind in kinds:
+                continue
+            key = (rel_src, kind)
+            if key in seen:
+                continue
+            seen.add(key)
+            conflicts.append(_item(
+                "missing_page_anchor",
+                f"页面“{title}”在 Design 中声明了{label}，但页面模块没有对应的 {label}锚点",
+                entity_type="anchor",
+                name=label,
+                source=rel_root,
+                extra={
+                    "page": title,
+                    "anchor": kind,
+                    "expected": sorted(expected),
+                },
             ))
     return conflicts
 
@@ -386,7 +574,7 @@ def _find_fixture_files(proto_src: Path, root: Path) -> list[str]:
         raise FileNotFoundError(f"Prototype 源码目录不存在: {proto_src}")
     fixtures: list[str] = []
     for path in sorted(proto_src.rglob("*")):
-        if not path.is_file() or path.suffix.lower() not in {".js", ".jsx", ".ts", ".tsx"}:
+        if not path.is_file() or path.suffix.lower() not in {".js", ".mjs", ".html"}:
             continue
         if any(part in EXCLUDED_DIRS for part in path.parts):
             continue
@@ -415,10 +603,13 @@ def _parse_routes(path: Path, root: Path) -> list[dict[str, Any]]:
     for entry in raw_items:
         if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
             continue
+        page_val = entry.get("page")
         comp = entry.get("component")
         elem = entry.get("element")
         component_name: str | None = None
-        if isinstance(comp, tuple) and len(comp) == 2 and comp[0] == "ident":
+        if isinstance(page_val, str) and page_val.strip():
+            component_name = page_val.strip()
+        elif isinstance(comp, tuple) and len(comp) == 2 and comp[0] == "ident":
             component_name = comp[1]
         elif isinstance(comp, str):
             component_name = comp
@@ -433,6 +624,9 @@ def _parse_routes(path: Path, root: Path) -> list[dict[str, Any]]:
             "module": module_val.strip() if isinstance(module_val, str) else None,
             "pinned": bool(entry.get("pinned") is True),
             "component": component_name,
+            "page": page_val.strip() if isinstance(page_val, str) and page_val.strip() else None,
+            "mode": entry.get("mode").strip() if isinstance(entry.get("mode"), str) else None,
+            "shell": entry.get("shell").strip() if isinstance(entry.get("shell"), str) else None,
             "placeholder": placeholder_val.strip() if isinstance(placeholder_val, str) else None,
             "source": source_rel,
         })
@@ -683,20 +877,32 @@ def _verbatim_action_label_conflicts(
 
 
 def _is_fixture_route(route: dict[str, Any], fixture_files: list[str]) -> bool:
-    component = route.get("component")
-    if not component:
+    page_name = route.get("page") or route.get("component")
+    if not page_name:
         return False
-    return any(Path(item).stem.lower() == component.lower() for item in fixture_files)
+    return any(Path(item).stem.lower() == str(page_name).lower() for item in fixture_files)
 
 
 def _run(root: Path, prototype_src: Path | None = None, design_manifest: Path | None = None) -> tuple[dict[str, Any], int]:
     proto_src = (prototype_src or (root / "output" / "prototype" / "src")).resolve()
+    proto_root = proto_src.parent
     manifest_path = (design_manifest or (root / "output" / "design" / "设计集清单.json")).resolve()
-    routes_path = proto_src / "routes.jsx"
+    if (proto_src / "routes.jsx").is_file() and (proto_root / "vendor" / "runtime.js").is_file():
+        _fatal(
+            "检测到 src/routes.jsx 与 vendor/runtime.js：属 2.1.x 旧模板项目，"
+            "需人工决定迁移或沿用旧版本分支；本脚本不自动迁移旧项目。",
+            {
+                "prototype_source": _relative_source(proto_src, root),
+                "legacy_markers": [
+                    _relative_source(proto_src / "routes.jsx", root),
+                    _relative_source(proto_root / "vendor" / "runtime.js", root),
+                ],
+            },
+        )
+        return {}, 2
+    routes_path = proto_src / "routes.js"
     if not routes_path.is_file():
-        routes_fallback = proto_src / "routes.js"
-        if routes_fallback.is_file():
-            routes_path = routes_fallback
+        routes_path = proto_src / "routes.jsx"
     workflow_path = proto_src / "workflow.js"
     workflow_rel = workflow_path.relative_to(root).as_posix() if workflow_path.is_relative_to(root) else str(workflow_path)
     source: dict[str, Any] = {
@@ -708,6 +914,8 @@ def _run(root: Path, prototype_src: Path | None = None, design_manifest: Path | 
         "workflow_present": workflow_path.is_file(),
         "excluded_dirs": sorted(EXCLUDED_DIRS),
         "fixture_source_prefixes": sorted(FIXTURE_SOURCE_PREFIXES),
+        "anchor_scan_dirs": ["pages", "ui"],
+        "data_page_owner": "src/app.js 路由壳层",
     }
     if not manifest_path.is_file():
         _fatal(f"设计集清单不存在: {manifest_path}", source)
@@ -740,7 +948,15 @@ def _run(root: Path, prototype_src: Path | None = None, design_manifest: Path | 
     module_map = _manifest_module_map(manifest_data if isinstance(manifest_data, dict) else {})
     objects, has_current_machines = _state_machine_objects(index, module_map)
     classification = _empty_classification()
-    classification["deterministic_conflicts"].extend(_find_manual_dom_anchors(proto_src, root))
+    try:
+        classification["deterministic_conflicts"].extend(_scan_page_anchor_conflicts(proto_src, root))
+        classification["deterministic_conflicts"].extend(_scan_ui_anchor_conflicts(proto_src, root))
+        classification["deterministic_conflicts"].extend(
+            _scan_missing_page_anchors(proto_src, routes, index, root)
+        )
+    except ValueError as exc:
+        _fatal(str(exc), source)
+        return {}, 2
     fixture_routes: list[str] = []
     shell_home_routes: list[str] = []
 
@@ -751,13 +967,21 @@ def _run(root: Path, prototype_src: Path | None = None, design_manifest: Path | 
             fixture_routes.append(route["path"])
             continue
         title = route.get("title")
-        if (
-            route["path"] == "/"
-            and title == "首页"
-            and route.get("pinned") is True
-            and route.get("module") is None
-            and "首页" not in expected["page"]
-        ):
+        shell_home = (
+            (
+                route["path"] == "/"
+                and title == "首页"
+                and route.get("pinned") is True
+                and route.get("module") is None
+                and "首页" not in expected["page"]
+            )
+            or (
+                route.get("pinned") is True
+                and route.get("page") == "home"
+                and (not title or title not in expected["page"])
+            )
+        )
+        if shell_home:
             shell_home_routes.append(route["path"])
             continue
         if not title or title not in expected["page"]:

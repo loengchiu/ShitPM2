@@ -292,7 +292,7 @@ def test_invalid_failure_reference() -> None:
 def write_prototype(root: Path, workflow: str, design: str) -> None:
     src = root / "output" / "prototype" / "src"
     src.mkdir(parents=True, exist_ok=True)
-    (src / "routes.jsx").write_text(
+    (src / "routes.js").write_text(
         "export const routes = [{ path: '/', title: '首页', component: Home, pinned: true }];\n",
         encoding="utf-8",
     )
@@ -380,7 +380,7 @@ def test_workflow_object_ambiguous() -> None:
         root = Path(tmp)
         src = root / "output" / "prototype" / "src"
         src.mkdir(parents=True, exist_ok=True)
-        (src / "routes.jsx").write_text(
+        (src / "routes.js").write_text(
             "export const routes = [{ path: '/', title: '首页', component: Home, pinned: true }];\n",
             encoding="utf-8",
         )

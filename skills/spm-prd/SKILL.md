@@ -7,6 +7,8 @@ description: "PRD 阶段：根据 Design 事实闭包生成研发可评审的 PR
 
 设计集清单登记的正式 Design 文件（系统级基线、跨模块契约、模块设计）是唯一产品事实体系。Prototype、旧 PRD、示例和通用经验只能帮助理解，不能覆盖或补造 Design 事实。`output/prd/prd.md` 是交付物，不是事实源。PRD 与 Prototype 互不作为前置。
 
+`output/design/体验指南/`（`GUI-*`）只服务原型，不是 PRD 事实源；PRD 不读取、不引用，也不得登记为 PRD 输入。
+
 `references/prd-writing-rules.md` 是模块详细需求的唯一写作规范。`templates/prd.md` 提供骨架，`references/prd-writing-examples.md` 提供一个真实样板，`output/verification/<业务闭环或模块名>.md` 供作者核对规则和数值。样板和验证包都不能成为 PRD 的阅读依赖。
 
 PRD 完成后，后端只读模块公共规则与页面节就能确定对象、状态、规则、写入、失败保留和终态；前端只读页面节就能确定菜单路径、适用角色、可见数据范围、字段取值口径与校验规则、操作流程、反馈和结果去向；测试只读页面节验收场景就能取得带输入、预期和精度的用例。

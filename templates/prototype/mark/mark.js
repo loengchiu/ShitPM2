@@ -158,7 +158,7 @@
     if (rect.bottom <= 4 || rect.top >= vh - 4 || rect.right <= 4 || rect.left >= vw - 4) {
       return false;
     }
-    var clipParent = el.closest(".proto-data-table, [role=dialog]");
+    var clipParent = el.closest("table, [data-table-scroll], dialog[open], [role=dialog]");
     if (clipParent) {
       var cRect = clipParent.getBoundingClientRect();
       if (
@@ -175,13 +175,13 @@
 
   function overlayRoots() {
     var wraps = Array.prototype.slice.call(
-      document.querySelectorAll("[role=dialog]:not([hidden]), [data-slot=dialog-content]")
+      document.querySelectorAll("dialog[open], [role=dialog]:not([hidden])")
     );
     var vw = window.innerWidth;
     var vh = window.innerHeight;
     return wraps.filter(function (wrap) {
       if (!isElementVisible(wrap)) return false;
-      var drawer = wrap.closest("[role=dialog]");
+      var drawer = wrap.closest("dialog[open], [role=dialog]");
       if (drawer && window.getComputedStyle(drawer).display === "none") return false;
       var rect = wrap.getBoundingClientRect();
       return rect.right > 0 && rect.left < vw && rect.bottom > 0 && rect.top < vh;
@@ -206,7 +206,10 @@
     var matched = [];
     for (var i = 0; i < scopes.length; i++) {
       var scope = scopes[i];
-      if (scope.classList && scope.getAttribute("role") === "dialog") {
+      if (
+        scope.tagName === "DIALOG" ||
+        (scope.getAttribute && scope.getAttribute("role") === "dialog")
+      ) {
         if (matchesContainerTitle(scope, blockName)) {
           matched.push(scope);
           continue;
@@ -257,25 +260,39 @@
         findByAttr(targetScopes, "td [data-field]", "data-field", label) ||
         findByAttr(
           targetScopes,
-          "[data-field]:not(.proto-field-control)",
+          "[data-field]",
           "data-field",
           label,
           function (el) {
-            return !el.closest("td");
+            return (
+              !el.closest("td") &&
+              !el.matches("input, select, textarea, [data-field-kind='input']")
+            );
           }
         )
       );
     }
     if (entry.anchor === "input") {
       return (
-        findByAttr(targetScopes, ".proto-field-control[data-field]", "data-field", label) ||
         findByAttr(
           targetScopes,
-          "label [data-field]",
+          "input[data-field], select[data-field], textarea[data-field], [data-field-kind='input'][data-field], label [data-field], .proto-field-control[data-field]",
           "data-field",
           label,
           function (el) {
             return !el.closest("th, td");
+          }
+        ) ||
+        findByAttr(
+          targetScopes,
+          "[data-field]",
+          "data-field",
+          label,
+          function (el) {
+            return (
+              !el.closest("th, td") &&
+              !el.matches("input, select, textarea, [data-field-kind='input']")
+            );
           }
         )
       );
@@ -379,6 +396,16 @@
     markRoot.appendChild(popupHost);
     markRoot.appendChild(indexHost);
     document.body.appendChild(markRoot);
+
+    function ensureMarkHost() {
+      var dialogs = Array.prototype.slice
+        .call(document.querySelectorAll("dialog[open]"))
+        .filter(function (dialog) {
+          return isElementVisible(dialog);
+        });
+      var host = dialogs.length ? dialogs[dialogs.length - 1] : document.body;
+      if (markRoot.parentElement !== host) host.appendChild(markRoot);
+    }
 
     var state = {
       pageName: "",
@@ -701,7 +728,7 @@
     }
 
     function collectMatches() {
-      var pageEl = document.querySelector("#root [data-page]") || document.querySelector("[data-page]");
+      var pageEl = document.querySelector("#app [data-page]") || document.querySelector("[data-page]");
       if (!pageEl) {
         state.pageName = "";
         state.pageEntries = [];
@@ -779,6 +806,7 @@
       if (state.isRendering) return;
       state.isRendering = true;
       try {
+        ensureMarkHost();
         collectMatches();
         if (!state.pageName) {
           badgesLayer.textContent = "";
@@ -829,7 +857,7 @@
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["style", "class", "data-page"],
+      attributeFilter: ["style", "class", "data-page", "open", "hidden", "data-mark-scope"],
     });
 
     window.addEventListener("resize", scheduleReposition);

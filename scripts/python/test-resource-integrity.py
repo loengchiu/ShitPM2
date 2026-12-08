@@ -21,7 +21,9 @@ def slug(text: str) -> str:
 
 
 def check_resource_paths() -> None:
-    path_pattern = re.compile(r"(?:\$BUNDLE/)?(?:references|templates|contracts)/[A-Za-z0-9._/-]+\.(?:md|json|html|py)")
+    path_pattern = re.compile(
+        r"(?:\$BUNDLE/)?(?:references|templates|contracts)/[A-Za-z0-9._/-]+\.(?:md|json|html|py|css|js|mjs|bat|svg)"
+    )
     scan_roots = [ROOT / "skills", ROOT / "scripts", ROOT / "references", ROOT / "templates", ROOT / "contracts"]
     for base in scan_roots:
         if not base.exists():
@@ -29,8 +31,11 @@ def check_resource_paths() -> None:
         for path in base.rglob("*"):
             if not path.is_file() or path.suffix.lower() not in {".md", ".py", ".json"}:
                 continue
+            if ROOT / "docs" / "archive" in path.parents:
+                continue
             if path.name == "references-optimization-plan.md":
                 continue
+            rel = path.relative_to(ROOT).as_posix()
             text = path.read_text(encoding="utf-8")
             for raw in path_pattern.findall(text):
                 rel = raw.removeprefix("$BUNDLE/")
@@ -42,7 +47,13 @@ def check_resource_paths() -> None:
 def check_markdown_links() -> None:
     link_pattern = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
     for base in RESOURCE_DIRS:
-        for path in base.glob("*.md"):
+        paths = list(base.glob("*.md"))
+        guideline_root = base / "guidelines"
+        if guideline_root.is_dir():
+            paths.extend(guideline_root.rglob("*.md"))
+        for path in paths:
+            if ROOT / "docs" / "archive" in path.parents:
+                continue
             text = path.read_text(encoding="utf-8")
             # 跳过 fenced code block 内的链接（模板示例链接不指向真实资源）
             text = re.sub(r"~~~.*?~~~", "", text, flags=re.S)

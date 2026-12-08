@@ -108,39 +108,41 @@ DESIGN = """# 测试模块设计
 """
 
 BILL_LIST = """
-export default function BillList() {
-  return (
-    <>
-      <QueryCard items={[{ name: 'year', label: '年度' }, { name: 'area', label: '区域' }]} />
-      <DataTable columns={[
-        { title: '清运商户名称', field: '清运商户名称' },
-        { title: '服务区分摊金额', field: '服务区分摊金额' },
-        { title: '状态', field: '状态' },
-        { title: '提交时间', field: '提交时间' },
-      ]} />
-      <Button type="primary">批量通过</Button>
-      <Button>查询</Button>
-    </>
-  );
+export function mount(root) {
+  root.innerHTML = `
+    <section data-mark-scope="筛选区">
+      <label>年度<input data-field="年度"></label>
+      <label>区域<input data-field="区域"></label>
+    </section>
+    <section data-mark-scope="账单列表">
+      <th data-field="清运商户名称">清运商户名称</th>
+      <th data-field="服务区分摊金额">服务区分摊金额</th>
+      <th data-field="状态">状态</th>
+      <th data-field="提交时间">提交时间</th>
+    </section>
+    <button data-operation="批量通过">批量通过</button>
+    <button data-operation="查询">查询</button>
+  `;
 }
 """
 
 BILL_DETAIL = """
-export default function BillDetail() {
-  return (
-    <>
-      <DetailList title="账单信息" items={[{ label: '清运总费用', value: '14,500.00' }]} />
-      <Button type="primary">提交审批</Button>
-      <Button>导出门店账单</Button>
-    </>
-  );
+export function mount(root) {
+  root.innerHTML = `
+    <section data-mark-scope="账单信息">
+      <dt data-field="清运总费用">清运总费用</dt>
+      <dd>14,500.00</dd>
+    </section>
+    <button data-operation="提交审批">提交审批</button>
+    <button data-operation="导出门店账单">导出门店账单</button>
+  `;
 }
 """
 
 ROUTES = """
 export const routes = [
-  { path: '/list', title: '测试账单', component: BillList, menu: true },
-  { path: '/detail', title: '测试账单详情', component: BillDetail, menu: false },
+  { path: '/list', title: '测试账单', page: 'bill-list', menu: true },
+  { path: '/detail', title: '测试账单详情', page: 'bill-detail', menu: false },
 ];
 """
 
@@ -150,11 +152,11 @@ def make_project(root: Path) -> None:
     design.parent.mkdir(parents=True, exist_ok=True)
     design.write_text(DESIGN, encoding="utf-8")
 
-    src = root / "output" / "prototype" / "src" / "modules" / "test"
+    src = root / "output" / "prototype" / "src" / "pages"
     src.mkdir(parents=True, exist_ok=True)
-    (root / "output" / "prototype" / "src" / "routes.jsx").write_text(ROUTES, encoding="utf-8")
-    (src / "BillList.jsx").write_text(BILL_LIST, encoding="utf-8")
-    (src / "BillDetail.jsx").write_text(BILL_DETAIL, encoding="utf-8")
+    (root / "output" / "prototype" / "src" / "routes.js").write_text(ROUTES, encoding="utf-8")
+    (src / "bill-list.js").write_text(BILL_LIST, encoding="utf-8")
+    (src / "bill-detail.js").write_text(BILL_DETAIL, encoding="utf-8")
 
 
 def run(root: Path, *extra: str) -> subprocess.CompletedProcess:
@@ -354,7 +356,7 @@ def test_legacy_attr_warning():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         make_project(root)
-        legacy = root / "output" / "prototype" / "src" / "modules" / "test" / "Legacy.jsx"
+        legacy = root / "output" / "prototype" / "src" / "pages" / "legacy.js"
         legacy.write_text('<Button data-operation="作废" data-pm-mark="99">作废</Button>', encoding="utf-8")
         res = run(root)
         assert res.returncode == 0
@@ -378,6 +380,38 @@ def test_missing_design():
         res = run(Path(tmp))
         assert res.returncode == 2, f"Expected 2, got {res.returncode}"
     print("test_missing_design: PASS")
+
+
+def test_unassigned_todo_links_page_module():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        design = root / "output" / "design" / "模块设计" / "测试模块" / "测试模块.md"
+        design.parent.mkdir(parents=True, exist_ok=True)
+        design.write_text(
+            "### 页面：未映射页面\n\n"
+            "#### 区块：测试\n\n"
+            "##### 字段表\n\n"
+            "| 字段名称 | 业务含义 | 字段来源 | 展示条件 | 输入与编辑规则 | 取值与默认规则 | 交互方式 | 校验与反馈 |\n"
+            "| --- | --- | --- | --- | --- | --- | --- | --- |\n"
+            "| 未归属字段 | 无页面入口 | 测试 | 始终展示 | 只读 | 默认空 | 文本展示 | 无 |\n",
+            encoding="utf-8",
+        )
+        src = root / "output" / "prototype" / "src"
+        pages = src / "pages"
+        pages.mkdir(parents=True, exist_ok=True)
+        (src / "routes.js").write_text(
+            "export const routes = [{ path: '/x', title: '未映射页面', page: 'unmapped' }];\n",
+            encoding="utf-8",
+        )
+        (pages / "unmapped.js").write_text("export function mount() {}\n", encoding="utf-8")
+        res = run(root, "--write")
+        assert res.returncode == 0, f"{res.stdout}\n{res.stderr}"
+        todo = root / "output" / "prototype" / "notes.todo.md"
+        assert todo.exists()
+        text = todo.read_text(encoding="utf-8")
+        assert "src/pages/unmapped.js" in text, text
+        assert "src/routes.js" not in text, text
+    print("test_unassigned_todo_links_page_module: PASS")
 
 
 def test_display_behavior_into_page():
@@ -477,6 +511,7 @@ def main():
     test_legacy_attr_warning()
     test_report_mode_writes_nothing()
     test_missing_design()
+    test_unassigned_todo_links_page_module()
     test_display_behavior_into_page()
     test_export_template_into_action()
     test_input_block_and_widget_anchor()

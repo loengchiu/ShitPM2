@@ -232,23 +232,26 @@ PRD、Prototype 通过 `.workflow/provenance/` 记录各业务模块实际读取
 
 权威输入：目标业务模块的 Design 事实闭包。已有 PRD 可作为页面、字段和动作细节的辅助参考，但不能成为产品事实源。
 
-产物：`output/prototype/` 零构建原型工程（`index.html` 多文件 `.jsx` 加载入口、`vendor/` 预打包运行时、`src/` 唯一编辑源、`原型工具.bat` 用户唯一操作入口）和 `.workflow/provenance/prototype.json`（模块依据）。
+产物：`output/prototype/` 零构建纯原生原型工程（`index.html` 静态入口、`tokens.css` 视觉变量、`src/` 唯一编辑源、`原型工具.bat` 用户操作入口）和 `.workflow/provenance/prototype.json`（模块依据）。
 
 首次生成责任：
 
 - 覆盖本轮指定的模块、页面、核心任务路径和关键状态；
 - 业务流程、角色权限、核心状态和产品边界与 Design 一致；
+- 生成前必须读取 `output/design/体验指南/DESIGN.md` 与 `页面布局方案.md`；前者是风格唯一输入，后者给每页界面模式、壳层、唯一焦点与版面配比。纯 PRD 项目不创建体验指南；
 - 原型标题（`src/project.config.js` 的 `name`，自动同步到 `document.title` 与壳层 Brand）统一设为真实项目名称，不使用「原型系统」「项目名称」等默认占位；
 - 原型界面文案必须面向真实业务用户，严禁出现面向研发的规则说明、计算公式、触发时机、系统处理机制、实现口径或解释性括号；不可见规格若需标注，由 `spm-prototype-mark` 承载；
-- 采用零构建 React 19 + shadcn/Radix + Tailwind 浏览器运行时模板；`src/` 是唯一编辑源，`vendor/` 禁止手动修改；
+- 采用零构建纯原生 ES 模块模板：零 React、零 Babel、零 Tailwind、零 `vendor/`、零 `.jsx`、零外部 CDN；业务页面写在 `src/pages/`，路由写在 `src/routes.js`；
+- 同一工程支持三种界面模式：操作型中后台、分析型 BI 报表、态势型驾驶舱；驾驶舱使用 `shell: "cockpit"` 与 `data-mode="cockpit"`，可与浅色操作页同仓共存；
+- 图表双轨：迷你趋势与进度用内联 SVG；BI/驾驶舱交互图按需复制 `templates/prototype-addons/charts/echarts.min.js` 到 `output/prototype/assets/`，由 `src/charts.js` 动态加载并读取 `tokens.css` 的图表色板；无图表项目不复制该文件；
 - 正式交付前运行 `prototype-consistency-check.py` 与 `prototype-inspect.mjs`（自动托管只读服务遍历路由、角色、四态、安全弹层、`devcheck.js` 与布局探针），补充流转/表单定点交互与截图复核；不使用状态组件的页面记录不适用；
-- 用户通过双击 `原型工具.bat` 完成本地预览（1）与上传 Cloudflare Pages（2），不需要安装 `node_modules` 或输入构建命令；
+- 用户通过双击 `原型工具.bat` 完成本地预览（1）与上传 Cloudflare Pages（2）；不能直接双击 `index.html`，否则浏览器会拦截本地 ES 模块并显示中文引导；
 - 发现必须改变业务行为才能完成原型时返回 Design，不在页面中静默发明规则；
 - 成功后用 `design-set.py record-inputs` 记录该模块实际读取的 Design 文件依据。
 
 不要求 PRD 存在；Prototype-only 是合法状态。
 
-Prototype Mark 收集的高影响反馈按 `$BUNDLE/templates/prototype-feedback-classification.md` 区分为**表现问题**（可直接改 Prototype）与**语义问题**（缺失/偏离 Design 事实，交给 `spm-fix` 或回到 Design 处理，不在原型阶段自行拍板）。
+Prototype Mark 收集的高影响反馈区分为**表现问题**（可直接改 Prototype）与**语义问题**（缺失/偏离 Design 事实，交给 `spm-fix` 或回到 Design 处理，不在原型阶段自行拍板）。
 
 ## 6. 按需动作
 
@@ -280,7 +283,7 @@ Prototype Mark 收集的高影响反馈按 `$BUNDLE/templates/prototype-feedback
 
 - 只标注原型无法直接展示且影响研发实现或测试判断的内容，按内容性质分五类：口径、权限、流转、校验、结果；
 - 一个控件的内容一次写全，内容有两类及以上时浮窗按类别出 tab，只有一类直接列出；
-- 角标按名称匹配具体控件（`field`/`input`/`action`），同页同控件同锚点跨区块或弹窗碰撞时支持可选第 4 段 `[区块或弹窗名]`；禁止按整张 Card、Table、Form 聚合；页面级规则（`page`）只进右下角「本页 N 条备注」面板，不出角标；未渲染控件同样在面板可读；
+- 角标按名称匹配具体控件（`field`/`input`/`action`），同页同控件同锚点跨区块或弹窗碰撞时支持可选第 4 段 `[区块或弹窗名]`；禁止按整张 Card、Table、Form 聚合；页面级规则（`page`）只进左下角「本页 N 条备注」面板，不出角标；未渲染控件同样在面板可读；
 - 备注文字只写在 `output/prototype/mark/notes.md`，用户可直接手改，刷新浏览器即见；格式异常行在面板顶部提示，不静默丢内容；
 - `notes.md` 由 `scripts/python/prototype-mark-notes.py` 从 Design 的字段表、操作表、`页面展示行为` 行与 `导出模板` 节机械抽取，自动分配并跨次保留编号，再人工补 `notes.todo.md` 缺口；不从零手写，也不回写已过滤噪音；
 - 同一个 `output/prototype/` 与同一个 Cloudflare Pages 地址承载评审版与交付版：移走 `mark/notes.md` 即纯净无角标评审版，放回即正式交付版，`原型工具.bat` 上传时自动排除 `notes.todo.md`；
@@ -313,7 +316,7 @@ Prototype Mark 收集的高影响反馈按 `$BUNDLE/templates/prototype-feedback
 | `design-set.py check-inputs` | 检查下游模块是否 current / affected / incomplete；下游产物存在但无依据记录时报告 incomplete（provenance_missing），不静默当作无影响 |
 | `prd-consistency-check.py` | PRD 与 Design 确定性对比，先评估 `模块公共规则`（含 `角色权限` 表）、页面进入条件三键（`菜单路径`/`适用角色`/`可见数据范围`）和验收场景数据行，缺锚点输出 `blocked` + `deterministic_conflict` + 退出码 1；字段表头不设固定列数，正文段落里的字段口径按 Design 字段名白名单匹配计入已交代；再输出 `deterministic_conflict` / `possible_omission` / `needs_semantic_judgment` 三分类；主路径只消费 verified `design-index`，零静默回退；`--legacy` 仅在显式传参时调用旧版 Design 诊断，但仍执行 PRD 结构评估；`--allow-no-prd` 支持 Prototype-only 项目；`--module` 按模块运行 |
 | `prd-style-lint.py` | PRD 确定性硬检查（重复编号、跨节死链、机读 ID、AI 痕迹、空占位、模块编号层级、标题跳级、术语定义章节缺失）；不做散文启发式裁判 |
-| `prototype-consistency-check.py` | Prototype 与 Design 确定性对比（校验 `routes.jsx` 与 `workflow.js` 是否落在 Design 授权集合内） |
+| `prototype-consistency-check.py` | Prototype 与 Design 确定性对比（校验 `routes.js` 与 `workflow.js` 是否落在 Design 授权集合内） |
 | `prototype-inspect.mjs` | Prototype 浏览器巡检采样（自动启停本地只读服务，遍历路由/角色/四态/安全弹层，采集 `devcheck.js`、布局几何瑕疵与关键页截图） |
 | `stage-prep.py` | 旧版兼容：仅用于 `--legacy` 显式传参时的旧版兼容诊断薄适配器，ShitPM 主流程零依赖零静默调用 |
 | `shitpm-host.py install/verify/remove` | 安装、验证、卸载宿主映射 |

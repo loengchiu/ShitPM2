@@ -54,6 +54,9 @@ NOISE_CELLS = {
     "默认全部", "无默认", "空值", "为空时标红并提示", "为空时提示", "为空时标红",
 }
 
+# 字段来源与默认值可能说明“页面尚未归属”或“值从哪来”，不能在抽取前整格丢掉。
+TRIVIAL_CELLS = {"测试", "无", "", "始终展示", "只读", "文本", "文本展示"}
+
 # 纯位置描述（「门店行展示」「表头展示」）只说明画在哪，没有规则增量，整句丢弃。
 DISPLAY_LOCATION = re.compile(r"^[^，；]{0,10}?(?:行|页|列|区|表头|明细)(?:中|内)?(?:展示|显示)$")
 
@@ -189,6 +192,10 @@ class Entry:
 
     def add(self, cat: str, text: str) -> None:
         text = text.strip()
+        if text in TRIVIAL_CELLS:
+            if text not in self.raw:
+                self.raw.append(text)
+            return
         if not text or text in NOISE_CELLS or CONTROL_CLAUSE.match(text):
             return
         # 留下设计原文，notes.todo.md 里给补写的人看，避免回头再翻设计。
@@ -445,7 +452,8 @@ def parse_design(text: str) -> Design:
 def scan_source_marks(
     src_dir: Path,
 ) -> tuple[dict[str, Path], list[tuple[str, str, str]]]:
-    """可选参考扫描：从零构建原型 src/ 读取页面与源码文件映射，并检出残留的旧 data-pm-mark 属性。
+    """可选参考扫描：按 `routes.js` 的 title → route.page → `src/pages/<page>.js` 建立页面映射，
+    并检出残留的旧 data-pm-mark 属性。未归属条目必须指向页面模块，不能回落到路由文件。
     """
     page_files: dict[str, Path] = {}
     legacy_marks: list[tuple[str, str, str]] = []
@@ -453,22 +461,47 @@ def scan_source_marks(
         return page_files, legacy_marks
 
     mark_re = re.compile(r'data-pm-mark(?:-page)?="(\d+)"')
-    page_re = re.compile(r'data-page="([^"]+)"')
-    route_title_re = re.compile(r"""title:\s*['"]([^'"]+)['"]""")
+    route_title_re = re.compile(r"""\btitle\s*:\s*['"]([^'"]+)['"]""")
+    route_page_re = re.compile(r"""\bpage\s*:\s*['"]([^'"]+)['"]""")
+    source_suffixes = (".js", ".mjs", ".html")
+
+    route_files = sorted(
+        path for path in src_dir.rglob("routes.*")
+        if path.is_file() and path.suffix in source_suffixes
+    )
+    for route_file in route_files:
+        try:
+            route_text = route_file.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        route_object = re.search(r"routes\s*=\s*(\[.*?\])\s*;?\s*$", route_text, re.S)
+        route_blocks = []
+        if route_object:
+            for line in route_object.group(1).splitlines():
+                if "path:" in line:
+                    route_blocks.append(line.strip())
+        else:
+            route_blocks = re.findall(r"\{[^{}]*?\bpath\s*:\s*['\"][^'\"]+['\"][^{}]*?\}", route_text)
+        for block in route_blocks:
+            title_match = route_title_re.search(block)
+            page_match = route_page_re.search(block)
+            if not title_match or not page_match:
+                continue
+            page_name = page_match.group(1).strip()
+            if not page_name:
+                continue
+            for suffix in source_suffixes:
+                candidate = src_dir / "pages" / f"{page_name}{suffix}"
+                if candidate.is_file():
+                    page_files.setdefault(title_match.group(1).strip(), candidate)
+                    break
 
     for path in src_dir.rglob("*"):
-        if path.suffix not in (".jsx", ".js", ".tsx", ".ts"):
+        if path.suffix not in source_suffixes:
             continue
         text = path.read_text(encoding="utf-8", errors="ignore")
-        pages = [m.group(1) for m in page_re.finditer(text)]
-        if path.name.startswith("routes."):
-            for m in route_title_re.finditer(text):
-                page_files.setdefault(m.group(1), path)
-        file_page = pages[0] if pages else ""
-        for m in page_re.finditer(text):
-            page_files.setdefault(m.group(1), path)
         for m in mark_re.finditer(text):
-            legacy_marks.append((file_page or str(path.name), m.group(0), m.group(1)))
+            legacy_marks.append((str(path.name), m.group(0), m.group(1)))
     return page_files, legacy_marks
 
 
@@ -570,6 +603,7 @@ def build(
     existing_triple: dict[tuple[str, str, str], int] | None = None,
     reserved_ids: set[int] | None = None,
     legacy_marks: list[tuple[str, str, str]] | None = None,
+    pages_without_field_anchor: set[str] | None = None,
 ) -> tuple[list[Entry], list[Entry], list[str], list[str], list[str]]:
     """返回 (能落位的条目, 无法落位的待确认条目, 警告, 页面名, 源码残留旧标记)。"""
     tables, rules = design.tables, design.rules
@@ -752,9 +786,24 @@ def build(
             if entry.only_generic():
                 # 查询/重置/查看/编辑这类每个列表都一样的操作，不必逐页标注。
                 continue
-            warnings.append(f"{entry.page} / {entry.label}：只有画面可见描述，抽取后无内容（{entry.source}）")
+            # 页面模块完全没有字段锚点时，极简字段进待确认清单；
+            # 已有字段锚点的页面中，纯展示字段保持静默过滤，避免正常项目充满空待办。
+            if (
+                entry.anchor != ANCHOR_FIELD
+                or entry.page not in (pages_without_field_anchor or set())
+            ):
+                warnings.append(
+                    f"{entry.page} / {entry.label}：只有画面可见描述，抽取后无内容（{entry.source}）"
+                )
+                continue
+            missing.append(entry)
             continue
         if not entry.page:
+            missing.append(entry)
+            continue
+        if entry.page in (pages_without_field_anchor or set()) and not any(
+            item.page == entry.page and item.anchor == ANCHOR_FIELD for item in placed
+        ):
             missing.append(entry)
             continue
         surviving_controls.append(entry)
@@ -857,7 +906,7 @@ def render_todo(missing: list[Entry], page_files: dict[str, Path], root: Path) -
             where = ""
             if src:
                 try:
-                    where = str(src.relative_to(root))
+                    where = src.relative_to(root).as_posix()
                 except ValueError:
                     where = str(src)
             out.append(f"# {current}{('  （' + where + '）') if where else ''}")
@@ -907,6 +956,11 @@ def main() -> int:
     notes_out = root / "output" / "prototype" / "mark" / "notes.md"
     todo_out = root / "output" / "prototype" / "notes.todo.md"
     page_files, legacy_marks = scan_source_marks(root / "output" / "prototype" / "src")
+    pages_without_field_anchor = {
+        page
+        for page, source in page_files.items()
+        if "data-field" not in source.read_text(encoding="utf-8", errors="ignore")
+    }
     exact_ids, triple_ids, reserved_ids = parse_existing_notes(notes_out)
     placed, missing, warnings, page_names, stray = build(
         design,
@@ -914,6 +968,7 @@ def main() -> int:
         existing_triple=triple_ids,
         reserved_ids=reserved_ids,
         legacy_marks=legacy_marks,
+        pages_without_field_anchor=pages_without_field_anchor,
     )
     tables, rules = design.tables, design.rules
 

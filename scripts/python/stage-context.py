@@ -94,9 +94,12 @@ MINIMAL_READ_SET = {
         "output/design/设计集清单.json",
     ],
     "prototype": [
+        "contracts/context-loading.manifest.json",
+        "scripts/python/context-pack.py",
         "output/design/设计地图.md",
         "output/design/设计集清单.json",
         "templates/prototype",
+        "references/guidelines/Guidelines.md",
         "references/prototype-writing.md",
         "references/prototype-page-types.md",
     ],
@@ -116,9 +119,12 @@ MINIMAL_READ_SET = {
         "contracts/prd-review-checklist.md",
     ],
     "prototype-review": [
+        "contracts/context-loading.manifest.json",
+        "scripts/python/context-pack.py",
         "output/design/设计地图.md",
         "output/design/设计集清单.json",
         "output/prototype/index.html",
+        "references/guidelines/Guidelines.md",
         "contracts/review-checklist.md",
         "contracts/prototype-review-checklist.md",
     ],
@@ -179,17 +185,29 @@ def _compute_sha256(path: Path) -> str | None:
 
 
 def design_change_status(project_root: Path) -> dict:
-    """检查 Design 修改状态（活动事务）。返回 {active, mode, phase}。"""
+    """检查 Design 修改状态（活动事务）。返回 {active, mode, phase, kind}。"""
     for mode, rel in (("single", DESIGN_CHANGE_SINGLE), ("multi", DESIGN_CHANGE_MULTI)):
         path = project_root / rel
         if not path.is_file():
             continue
         try:
             data = json.loads(path.read_text(encoding="utf-8-sig"))
+            file_ids = [
+                entry.get("id")
+                for entry in data.get("files", [])
+                if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+            ]
+            kind = (
+                "experience"
+                if file_ids and all(fid.startswith("GUI-") for fid in file_ids)
+                else "business_or_organization"
+            )
             return {
                 "active": True,
                 "mode": mode,
                 "phase": data.get("phase", "unknown"),
+                "kind": kind,
+                "file_ids": file_ids,
                 "hint": f"存在 {mode} 事务（{data.get('phase', 'unknown')}）。"
                         "PRD、Prototype、Review 和 fix 不应读取正在变化的 Design 集合；"
                         "请先执行 design-set.py recover。",
@@ -199,10 +217,11 @@ def design_change_status(project_root: Path) -> dict:
                 "active": True,
                 "mode": mode,
                 "phase": "corrupted",
+                "kind": "business_or_organization",
                 "error": str(e),
                 "hint": f"{mode} 事务 active.json 损坏。请先执行 design-set.py recover。",
             }
-    return {"active": False, "mode": None, "phase": None}
+    return {"active": False, "mode": None, "phase": None, "kind": None}
 
 
 def downstream_impact_status(project_root: Path) -> list[dict]:

@@ -1,59 +1,93 @@
-// 状态机与动作权限：状态标签、颜色和流转按钮全部由此数据驱动，页面不写 if/else 按钮判断。
-//
-// 与 Design 的映射约定（详见 references/prototype-writing.md）：
-// - 每个 flow 的 label 等于 Design 的「所属对象」。同名对象跨模块时补可选 module 字段消歧，
-//   例如 module: '账单管理'。新 8+7 项目必须保证 label 在项目内唯一，或每个同名 flow 都写 module。
-// - states 的键逐字复用状态清单的「英文键」；actions[].label 逐字复用流转表的「动作名」。
-//   禁止把 bs_draft 缩写成 draft，也禁止把「提交确认」改写成「提交」。
-// - 通用界面动作（查询 / 重置 / 返回 / 取消 / 保存 / 查看 / 新建 / 编辑 / 导出）不属于状态机动作，
-//   不参与逐字校验。
-// - 同一对象的多个状态机合并成一个比较集合；一个 flow 只能映射一个对象，多个对象共用流程时拆成多个 flow。
+import { notify } from "./ui/notify.js";
+import { confirmDialog } from "./ui/dialog.js";
+
 export const workflows = {
-  bill: {
-    label: '账单',
+  order: {
+    label: "订单",
     states: {
-      draft: { label: '草稿', tone: 'muted' },
-      pending: { label: '待确认', tone: 'warning' },
-      confirmed: { label: '已确认', tone: 'info' },
-      settled: { label: '已缴清', tone: 'success' },
-      rejected: { label: '已驳回', tone: 'danger' },
+      pending: { label: "待审核", tone: "warning" },
+      approved: { label: "已通过", tone: "success" },
+      rejected: { label: "已驳回", tone: "danger" },
+      closed: { label: "已关闭", tone: "muted" }
     },
     actions: [
-      { key: 'submit', label: '提交确认', from: ['draft', 'rejected'], roles: ['admin', 'manager', 'operator'], primary: true, next: 'pending', successMessage: '账单已提交确认', disabledReason: '仅草稿或已驳回账单可提交确认' },
-      { key: 'confirm', label: '确认账单', from: ['pending'], roles: ['admin', 'manager'], primary: true, next: 'confirmed', successMessage: '账单已确认', disabledReason: '仅待确认账单可执行确认' },
-      { key: 'settle', label: '登记核销', from: ['confirmed'], roles: ['admin', 'manager'], primary: true, next: 'settled', successMessage: '账单已核销', disabledReason: '仅已确认账单可执行核销' },
-      { key: 'reject', label: '驳回', from: ['pending'], roles: ['admin', 'manager'], danger: true, confirm: '确认驳回该账单？驳回后可修改并重新提交。', next: 'rejected', successMessage: '账单已驳回', disabledReason: '仅待确认账单可驳回' },
-    ],
-  },
-  stock: {
-    label: '出库申请',
-    states: {
-      draft: { label: '草稿', tone: 'muted' },
-      submitted: { label: '已提交', tone: 'warning' },
-      approved: { label: '已审批', tone: 'success' },
-    },
-    actions: [
-      { key: 'submit', label: '提交申请', from: ['draft'], roles: ['admin', 'manager', 'operator'], primary: true, next: 'submitted', successMessage: '申请已提交' },
-      { key: 'approve', label: '审批通过', from: ['submitted'], roles: ['admin', 'manager'], primary: true, next: 'approved', successMessage: '申请已审批' },
-    ],
-  },
+      {
+        key: "approve",
+        label: "审核通过",
+        from: ["pending"],
+        roles: ["admin", "operator"],
+        primary: true,
+        next: "approved",
+        successMessage: "订单已审核通过"
+      },
+      {
+        key: "reject",
+        label: "驳回订单",
+        from: ["pending"],
+        roles: ["admin"],
+        danger: true,
+        confirm: "确认驳回这笔订单？驳回后需要重新提交。",
+        next: "rejected",
+        successMessage: "订单已驳回"
+      },
+      {
+        key: "close",
+        label: "关闭订单",
+        from: ["approved", "rejected"],
+        roles: ["admin"],
+        confirm: false,
+        next: "closed",
+        successMessage: "订单已关闭"
+      }
+    ]
+  }
 };
 
 export function getWorkflow(key) {
-  return workflows[key];
+  return workflows[key] || null;
 }
 
 export function getStateMeta(workflowKey, state) {
-  const workflow = workflows[workflowKey];
-  return (workflow && workflow.states[state]) || { label: state || '未知', tone: 'muted' };
+  const workflow = getWorkflow(workflowKey);
+  return (workflow && workflow.states[state]) || { label: state || "未知", tone: "muted" };
 }
 
 export function getAvailableActions(workflowKey, state, roleKey) {
-  const workflow = workflows[workflowKey];
+  const workflow = getWorkflow(workflowKey);
   if (!workflow) return [];
   return workflow.actions
     .filter((action) => action.from.includes(state))
-    .map((action) => ({ ...action, allowed: !action.roles || action.roles.includes(roleKey) }));
+    .map((action) => ({
+      ...action,
+      allowed: !action.roles || action.roles.includes(roleKey)
+    }));
 }
 
-export default workflows;
+export async function runAction({
+  workflowKey,
+  actionKey,
+  record,
+  roleKey,
+  onExecute
+}) {
+  const workflow = getWorkflow(workflowKey);
+  const action = workflow && workflow.actions.find((item) => item.key === actionKey);
+  if (!workflow || !action || !record) return false;
+  if (!action.from.includes(record.state)) return false;
+  if (action.roles && !action.roles.includes(roleKey)) return false;
+
+  if (action.confirm !== false) {
+    const ok = await confirmDialog({
+      title: action.label,
+      message: action.confirm || `确认执行「${action.label}」？`,
+      confirmText: action.label,
+      tone: action.danger ? "danger" : "primary"
+    });
+    if (!ok) return false;
+  }
+
+  if (typeof onExecute === "function") await onExecute(action);
+  if (action.next) record.state = action.next;
+  if (action.successMessage) notify(action.successMessage, "success");
+  return true;
+}

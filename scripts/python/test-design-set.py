@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = Path(__file__).with_name("design-set.py")
 MOD_001_CONTENT = "# 模块设计：订单管理\n\n订单内容。\n"
 MOD_002_CONTENT = "# 模块设计：库存管理\n\n库存内容。\n"
+GUIDE_DESIGN_CONTENT = "# 体验指南：风格输入\n\n## 一、产品定位与默认模式\n\n操作型中后台。\n"
+GUIDE_LAYOUT_CONTENT = "# 体验指南：页面布局方案\n\n### 页面布局：订单列表\n\n- 界面模式：操作型中后台\n"
 
 
 def run_cli(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -106,6 +108,55 @@ def copy_fixture(name: str) -> Path:
         if proc.returncode != 0:
             raise AssertionError(proc.stdout + proc.stderr)
     return tmp
+
+
+def add_guide_fixture(tmp: Path) -> tuple[str, str]:
+    """给合法夹具追加两份 guide 文件并登记入清单与地图。"""
+    design_dir = tmp / "output" / "design"
+    guide_dir = design_dir / "体验指南"
+    guide_dir.mkdir(parents=True, exist_ok=True)
+    design_md = guide_dir / "DESIGN.md"
+    layout_md = guide_dir / "页面布局方案.md"
+    design_md.write_text(GUIDE_DESIGN_CONTENT, encoding="utf-8")
+    layout_md.write_text(GUIDE_LAYOUT_CONTENT, encoding="utf-8")
+    manifest_path = design_dir / "设计集清单.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["files"].extend([
+        {
+            "id": "GUI-001",
+            "path": "体验指南/DESIGN.md",
+            "type": "guide",
+            "module": None,
+            "business_chains": [],
+            "depends_on": [],
+            "sha256": hashlib.sha256(design_md.read_bytes()).hexdigest(),
+        },
+        {
+            "id": "GUI-002",
+            "path": "体验指南/页面布局方案.md",
+            "type": "guide",
+            "module": None,
+            "business_chains": [],
+            "depends_on": ["GUI-001"],
+            "sha256": hashlib.sha256(layout_md.read_bytes()).hexdigest(),
+        },
+    ])
+    map_path = design_dir / "设计地图.md"
+    map_text = map_path.read_text(encoding="utf-8")
+    map_text += (
+        "\n## 六、体验指南入口（仅含原型目标时）\n\n"
+        "- GUI-001 [体验指南](体验指南/DESIGN.md)：生成前风格输入。\n"
+        "- GUI-002 [页面布局方案](体验指南/页面布局方案.md)：逐页版面规划。\n"
+    )
+    map_path.write_text(map_text, encoding="utf-8")
+    map_entry = next(e for e in manifest["files"] if e["id"] == "MAP-001")
+    map_entry["sha256"] = hashlib.sha256(map_path.read_bytes()).hexdigest()
+    manifest["set_sha256"] = hashlib.sha256("".join(
+        item["id"] + item["path"] + item["sha256"]
+        for item in sorted(manifest["files"], key=lambda item: item["id"])
+    ).encode("utf-8")).hexdigest()
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return "GUI-001", "GUI-002"
 
 
 class ManifestCheckTests(unittest.TestCase):
@@ -384,6 +435,155 @@ class ProvenanceTests(unittest.TestCase):
         self.assertIn("incomplete", statuses)
         incomplete = next(t for t in checked["targets"] if t["status"] == "incomplete")
         self.assertIn("provenance_missing", incomplete.get("reason", ""))
+
+
+class GuideTypeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = copy_fixture("valid")
+        self.gui_001, self.gui_002 = add_guide_fixture(self.tmp)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _manifest(self) -> dict:
+        path = self.tmp / "output" / "design" / "设计集清单.json"
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def _write_manifest(self, manifest: dict) -> None:
+        path = self.tmp / "output" / "design" / "设计集清单.json"
+        parts = []
+        for item in sorted(manifest["files"], key=lambda entry: entry["id"]):
+            parts.append(item["id"] + item["path"] + item["sha256"])
+        manifest["set_sha256"] = hashlib.sha256("".join(parts).encode("utf-8")).hexdigest()
+        path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    def test_guide_registration_and_map_reference(self):
+        proc = run_cli(self.tmp, "check", "--project-root", str(self.tmp))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_guide_module_must_be_null(self):
+        manifest = self._manifest()
+        next(e for e in manifest["files"] if e["id"] == "GUI-001")["module"] = "订单"
+        self._write_manifest(manifest)
+        proc = run_cli(self.tmp, "check", "--project-root", str(self.tmp))
+        self.assertEqual(proc.returncode, 2)
+        self.assertTrue(any("module 必须为 null" in e for e in parse(proc.stdout)["errors"]))
+
+    def test_non_guide_cannot_depend_on_guide(self):
+        manifest = self._manifest()
+        next(e for e in manifest["files"] if e["id"] == "MOD-001")["depends_on"].append("GUI-001")
+        self._write_manifest(manifest)
+        proc = run_cli(self.tmp, "check", "--project-root", str(self.tmp))
+        self.assertEqual(proc.returncode, 2)
+        self.assertTrue(any("不得依赖体验指南" in e for e in parse(proc.stdout)["errors"]))
+
+    def test_experience_semantic_rejects_mixed_transaction(self):
+        stage = run_cli(self.tmp, "stage-single", "--project-root", str(self.tmp), "--id", "MOD-001")
+        self.assertEqual(stage.returncode, 0, stage.stdout)
+        Path(parse(stage.stdout)["staged_path"]).write_text("# 订单管理（混改）\n", encoding="utf-8")
+        commit = run_cli(self.tmp, "commit-single", "--project-root", str(self.tmp), "--semantic", "experience")
+        self.assertEqual(commit.returncode, 2)
+        self.assertTrue(any("只允许提交 guide" in e for e in parse(commit.stdout)["errors"]))
+
+    def test_experience_commit_marks_only_prototype_affected(self):
+        prd = run_cli(
+            self.tmp, "record-inputs", "--project-root", str(self.tmp),
+            "--artifact", "prd", "--target-id", "prd:订单", "--target-name", "订单",
+            "--output-path", "output/prd/prd.md", "--output-locator", "## 4.6 订单",
+            "--inputs", "SYS-001,CON-001,MOD-001",
+        )
+        self.assertEqual(prd.returncode, 0, prd.stdout)
+        proto = run_cli(
+            self.tmp, "record-inputs", "--project-root", str(self.tmp),
+            "--artifact", "prototype", "--target-id", "prototype:订单", "--target-name", "订单",
+            "--output-path", "output/prototype/src/pages/order.js", "--output-locator", "订单列表",
+            "--inputs", "SYS-001,CON-001,MOD-001,GUI-001,GUI-002",
+        )
+        self.assertEqual(proto.returncode, 0, proto.stdout)
+        stage = run_cli(self.tmp, "stage-single", "--project-root", str(self.tmp), "--id", "GUI-001")
+        self.assertEqual(stage.returncode, 0, stage.stdout)
+        Path(parse(stage.stdout)["staged_path"]).write_text(
+            GUIDE_DESIGN_CONTENT + "\n## 七、局部模式覆写与禁则\n\n运行态势页使用深色。\n",
+            encoding="utf-8",
+        )
+        commit = run_cli(self.tmp, "commit-single", "--project-root", str(self.tmp), "--semantic", "experience")
+        self.assertEqual(commit.returncode, 0, commit.stdout)
+        prd_prov = json.loads((self.tmp / ".workflow" / "provenance" / "prd.json").read_text(encoding="utf-8"))
+        proto_prov = json.loads((self.tmp / ".workflow" / "provenance" / "prototype.json").read_text(encoding="utf-8"))
+        prd_target = prd_prov["targets"][0]
+        proto_target = proto_prov["targets"][0]
+        self.assertEqual(prd_target["status"], "current")
+        self.assertEqual(prd_target["affected_by"], [])
+        self.assertEqual(proto_target["status"], "affected")
+        self.assertEqual(proto_target["affected_by"], ["GUI-001"])
+        self.assertEqual(proto_target["check_status"], "not_run")
+
+    def test_prd_record_inputs_rejects_guide(self):
+        proc = run_cli(
+            self.tmp, "record-inputs", "--project-root", str(self.tmp),
+            "--artifact", "prd", "--target-id", "prd:订单", "--target-name", "订单",
+            "--output-path", "output/prd/prd.md", "--output-locator", "## 4.6 订单",
+            "--inputs", "SYS-001,GUI-001",
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertTrue(any("PRD 不得登记体验指南" in e for e in parse(proc.stdout)["errors"]))
+
+    def test_interrupted_experience_recover_keeps_prd_current(self):
+        run_cli(
+            self.tmp, "record-inputs", "--project-root", str(self.tmp),
+            "--artifact", "prd", "--target-id", "prd:订单", "--target-name", "订单",
+            "--output-path", "output/prd/prd.md", "--output-locator", "## 4.6 订单",
+            "--inputs", "SYS-001,CON-001,MOD-001",
+        )
+        run_cli(
+            self.tmp, "record-inputs", "--project-root", str(self.tmp),
+            "--artifact", "prototype", "--target-id", "prototype:订单", "--target-name", "订单",
+            "--output-path", "output/prototype/src/pages/order.js", "--output-locator", "订单列表",
+            "--inputs", "SYS-001,GUI-001,GUI-002",
+        )
+        stage = run_cli(self.tmp, "stage-single", "--project-root", str(self.tmp), "--id", "GUI-002")
+        Path(parse(stage.stdout)["staged_path"]).write_text(GUIDE_LAYOUT_CONTENT + "\n补充行。\n", encoding="utf-8")
+        active_path = self.tmp / ".workflow" / "runtime" / "design-change" / "single" / "active.json"
+        active = json.loads(active_path.read_text(encoding="utf-8"))
+        active["phase"] = "replacing"
+        active["semantic"] = "experience"
+        active_path.write_text(json.dumps(active, ensure_ascii=False, indent=2), encoding="utf-8")
+        recovered = run_cli(self.tmp, "recover", "--project-root", str(self.tmp))
+        self.assertEqual(recovered.returncode, 0, recovered.stdout)
+        prd_prov = json.loads((self.tmp / ".workflow" / "provenance" / "prd.json").read_text(encoding="utf-8"))
+        proto_prov = json.loads((self.tmp / ".workflow" / "provenance" / "prototype.json").read_text(encoding="utf-8"))
+        self.assertEqual(prd_prov["targets"][0]["status"], "current")
+        self.assertEqual(proto_prov["targets"][0]["status"], "affected")
+
+    def test_prototype_record_inputs_requires_all_guides(self):
+        missing = run_cli(
+            self.tmp, "record-inputs", "--project-root", str(self.tmp),
+            "--artifact", "prototype", "--target-id", "prototype:订单", "--target-name", "订单",
+            "--output-path", "output/prototype/src/pages/order.js", "--output-locator", "订单列表",
+            "--inputs", "SYS-001,GUI-001",
+        )
+        self.assertEqual(missing.returncode, 2)
+        self.assertTrue(any("全部 guide" in e for e in parse(missing.stdout)["errors"]))
+        complete = run_cli(
+            self.tmp, "record-inputs", "--project-root", str(self.tmp),
+            "--artifact", "prototype", "--target-id", "prototype:订单", "--target-name", "订单",
+            "--output-path", "output/prototype/src/pages/order.js", "--output-locator", "订单列表",
+            "--inputs", "SYS-001,GUI-001,GUI-002",
+        )
+        self.assertEqual(complete.returncode, 0, complete.stdout)
+
+    def test_no_guide_project_prototype_inputs_stay_compatible(self):
+        tmp = copy_fixture("valid")
+        try:
+            proc = run_cli(
+                tmp, "record-inputs", "--project-root", str(tmp),
+                "--artifact", "prototype", "--target-id", "prototype:订单", "--target-name", "订单",
+                "--output-path", "output/prototype/src/pages/order.js", "--output-locator", "订单列表",
+                "--inputs", "SYS-001,MOD-001",
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 class RefreshTests(unittest.TestCase):

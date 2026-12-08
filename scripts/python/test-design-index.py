@@ -121,7 +121,10 @@ VALID_PRD = """# 订单 PRD
 | 查询订单 | 已有订单 | 展示订单编号和状态 | 字段值精确匹配 |
 """
 
-VALID_HTML = """<main><section data-page="订单列表"><h1>订单列表</h1><div data-block="筛选条件"><h2>筛选条件</h2><label data-field="订单编号">订单编号</label><label data-field="状态">状态</label><button data-operation="查询">查询</button><span data-state="待处理">待处理</span><span data-state="已完成">已完成</span></div></section></main>"""
+VALID_HTML = """export function mount(root) {
+  root.innerHTML = `<section data-mark-scope="筛选条件"><label data-field="订单编号">订单编号</label><label data-field="状态">状态</label><button type="button" data-operation="查询">查询</button><span data-state="待处理">待处理</span><span data-state="已完成">已完成</span></section>`;
+}
+"""
 
 
 STANDARD_PRD = """# 订单 PRD
@@ -275,10 +278,10 @@ class DesignIndexTests(unittest.TestCase):
             (path / "prd.md").write_text(prd, encoding="utf-8")
         if html is not None:
             path = self.root / "output" / "prototype" / "src"
-            path.mkdir(parents=True, exist_ok=True)
-            (path / "OrderPage.jsx").write_text(html, encoding="utf-8")
-            (path / "routes.jsx").write_text(
-                'export const routes = [{ path: "/orders", title: "订单列表", module: "订单", component: OrderPage }, { path: "*", element: <Placeholder /> }];\n',
+            (path / "pages").mkdir(parents=True, exist_ok=True)
+            (path / "pages" / "order.js").write_text(html, encoding="utf-8")
+            (path / "routes.js").write_text(
+                'export const routes = [{ path: "/orders", title: "订单列表", page: "order" }, { path: "*", title: "页面不存在", page: null }];\n',
                 encoding="utf-8",
             )
             (path / "workflow.js").write_text(
@@ -287,6 +290,35 @@ class DesignIndexTests(unittest.TestCase):
             )
         code, output = self.run_cli("compile")
         self.assertEqual(code, 0, output)
+
+    def add_guide(self, layout_pages=("订单列表",)):
+        design_dir = self.root / "output" / "design"
+        guide_dir = design_dir / "体验指南"
+        guide_dir.mkdir(parents=True, exist_ok=True)
+        design_md = guide_dir / "DESIGN.md"
+        design_md.write_text("# 体验指南：风格输入\n\n七段内容。\n", encoding="utf-8")
+        layout_md = guide_dir / "页面布局方案.md"
+        layout_md.write_text(
+            "# 体验指南：页面布局方案\n\n" + "\n\n".join(
+                f"### 页面布局：{name}\n\n- 界面模式：操作型中后台" for name in layout_pages
+            ) + "\n",
+            encoding="utf-8",
+        )
+        manifest_path = design_dir / "设计集清单.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["files"].extend([
+            {"id": "GUI-001", "path": "体验指南/DESIGN.md", "type": "guide", "module": None,
+             "business_chains": [], "depends_on": [],
+             "sha256": hashlib.sha256(design_md.read_bytes()).hexdigest()},
+            {"id": "GUI-002", "path": "体验指南/页面布局方案.md", "type": "guide", "module": None,
+             "business_chains": [], "depends_on": ["GUI-001"],
+             "sha256": hashlib.sha256(layout_md.read_bytes()).hexdigest()},
+        ])
+        parts = []
+        for item in sorted(manifest["files"], key=lambda entry: entry["id"]):
+            parts.append(item["id"] + item["path"] + item["sha256"])
+        manifest["set_sha256"] = hashlib.sha256("".join(parts).encode("utf-8")).hexdigest()
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
     def run_downstream(self, script_name):
         return subprocess.run(
@@ -312,6 +344,38 @@ class DesignIndexTests(unittest.TestCase):
         code, output = self.run_cli("check")
         self.assertEqual(code, 0, output)
         self.assertTrue(output["ok"])
+
+    def test_guide_experience_is_non_blocking_and_keeps_summary(self):
+        self.add_guide(layout_pages=("订单列表", "库存看板"))
+        data = self.mod.compile_index(self.root)
+        self.assertIn("experience", data)
+        experience = data["experience"]
+        self.assertTrue(experience["has_design_md"])
+        self.assertEqual(experience["layout_pages"], ["订单列表", "库存看板"])
+        self.assertEqual(experience["missing_pages"], [])
+        self.assertEqual(experience["orphan_pages"], ["库存看板"])
+        self.assertEqual(set(data["summary"]), {"files", "pages", "blocks", "fields", "operations", "errors"})
+        self.assertEqual(data["errors"], [])
+        code, output = self.run_cli("compile")
+        self.assertEqual(code, 0, output)
+
+    def test_prd_only_project_has_no_experience_key(self):
+        data = self.mod.compile_index(self.root)
+        self.assertNotIn("experience", data)
+        self.assertEqual(data["summary"], {"files": 2, "pages": 1, "blocks": 1, "fields": 2, "operations": 1, "errors": 0})
+
+    def test_stale_index_with_new_guide_needs_recompile(self):
+        code, output = self.run_cli("compile")
+        self.assertEqual(code, 0, output)
+        self.add_guide()
+        stale = self.run_cli("check")
+        self.assertNotEqual(stale[0], 0, stale[1])
+        recompiled = self.run_cli("compile")
+        self.assertEqual(recompiled[0], 0, recompiled[1])
+        checked = self.run_cli("check")
+        self.assertEqual(checked[0], 0, checked[1])
+        index = json.loads((self.root / self.mod.INDEX_RELATIVE_PATH).read_text(encoding="utf-8"))
+        self.assertIn("experience", index)
 
     def test_missing_attribute_and_invalid_level_fail(self):
         bad = VALID_DESIGN.replace("校验反馈：格式错误时提示\n", "").replace("#### 区块：筛选条件", "### 区块：筛选条件")
@@ -634,10 +698,10 @@ class DesignIndexTests(unittest.TestCase):
         prd_dir.mkdir(parents=True, exist_ok=True)
         (prd_dir / "prd.md").write_text(VALID_PRD, encoding="utf-8")
         proto_dir = self.root / "output" / "prototype" / "src"
-        proto_dir.mkdir(parents=True, exist_ok=True)
-        (proto_dir / "OrderPage.jsx").write_text(VALID_HTML, encoding="utf-8")
-        (proto_dir / "routes.jsx").write_text(
-            'export const routes = [{ path: "/orders", title: "订单列表", module: "订单", component: OrderPage }, { path: "*", element: <Placeholder /> }];\n',
+        (proto_dir / "pages").mkdir(parents=True, exist_ok=True)
+        (proto_dir / "pages" / "order.js").write_text(VALID_HTML, encoding="utf-8")
+        (proto_dir / "routes.js").write_text(
+            'export const routes = [{ path: "/orders", title: "订单列表", page: "order" }, { path: "*", title: "页面不存在", page: null }];\n',
             encoding="utf-8",
         )
         # compile 即使有错误也会落盘索引；prototype 侧要求索引文件存在，必须先落盘。

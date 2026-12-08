@@ -1,0 +1,12 @@
+# Cloudflare 暂存目录与调试产物
+.pages-upload/
+.playwright-cli/
+
+# 编辑器与系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 日志
+*.log

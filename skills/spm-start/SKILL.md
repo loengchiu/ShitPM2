@@ -42,6 +42,8 @@ spm-start 只读导航，不做需求判断、写作质量判断、Review 或修
 
 Design 存在性以设计地图与设计集清单为准；不再有确认动作。存在活动事务（design_change.active=true）时提示先执行 design-set.py recover；下游受影响模块（downstream_impact）逐项列出。
 
+存在 `output/design/体验指南/` 时，在可用原型动作旁提示已选定生成前风格 `DESIGN.md`，可直接据此生成原型；纯 PRD 项目不提示体验指南。
+
 ## 动作矩阵
 
 完整可用动作矩阵、Design 状态规则和动作级模型建议只读取 $BUNDLE/contracts/start-action-matrix.md，不在 Skill 中复制。

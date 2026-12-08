@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "ShitPM Design / PRD 编译式上下文装载清单。规范性规则由显式 pack 和稳定章节标记选择，不使用相似度检索决定强制装载。",
+  "description": "ShitPM Design / Prototype / PRD 编译式上下文装载清单。规范性规则由显式 pack 和稳定章节标记选择，不使用相似度检索决定强制装载。",
   "stages": {
     "align": {
       "passes": {
@@ -124,6 +124,89 @@
             "verification-oracle-format",
             "verification-oracle-closure"
           ]
+        },
+        "design-experience": {
+          "purpose": "可选体验蓝图 pack：生成前 DESIGN.md 规范与两份体验蓝图模板；PRD-only 项目不装载",
+          "sections": [
+            "design-design-md-spec",
+            "design-experience-design-md",
+            "design-experience-layout"
+          ]
+        }
+      }
+    },
+    "prototype": {
+      "passes": {
+        "writing": [
+          "prototype-core",
+          "prototype-writing",
+          "prototype-guidelines"
+        ],
+        "review": [
+          "prototype-core",
+          "prototype-review",
+          "prototype-guidelines"
+        ]
+      },
+      "packs": {
+        "prototype-core": {
+          "purpose": "原型阶段常驻硬边界：本地离线、tokens 唯一源、DOM 锚点与原生弹层",
+          "sections": [
+            "prototype-core-rules"
+          ]
+        },
+        "prototype-writing": {
+          "purpose": "写页面的结构、行为、内容顺序；按页追加视觉短卡",
+          "sections": [
+            "prototype-writing-routing"
+          ]
+        },
+        "prototype-review": {
+          "purpose": "原型 Review 的证据优先分诊顺序",
+          "sections": [
+            "prototype-review-routing"
+          ]
+        },
+        "prototype-guidelines": {
+          "purpose": "Figma 三层视觉指南入口；11 张短卡按页面模式与任务用 --card 装载 2–4 张",
+          "sections": [
+            "prototype-guidelines-entry"
+          ],
+          "card_sections": {
+            "prototype-design-md-spec": [
+              "prototype-design-md-spec"
+            ],
+            "preset-enterprise-light": [
+              "preset-enterprise-light"
+            ],
+            "preset-minimal-workbench": [
+              "preset-minimal-workbench"
+            ],
+            "preset-cockpit-dark": [
+              "preset-cockpit-dark"
+            ],
+            "layout": [
+              "layout"
+            ],
+            "hierarchy": [
+              "hierarchy"
+            ],
+            "surfaces": [
+              "surfaces"
+            ],
+            "navigation": [
+              "navigation"
+            ],
+            "actions-and-forms": [
+              "actions-and-forms"
+            ],
+            "data-and-charts": [
+              "data-and-charts"
+            ],
+            "polish-and-review": [
+              "polish-and-review"
+            ]
+          }
         }
       }
     },
@@ -386,6 +469,96 @@
     "design-module-template": {
       "stage": "design",
       "source": "templates/design-module.md",
+      "selector": "marker"
+    },
+    "design-design-md-spec": {
+      "stage": "design",
+      "source": "references/guidelines/foundations/design-md-spec.md",
+      "selector": "marker"
+    },
+    "design-experience-design-md": {
+      "stage": "design",
+      "source": "templates/design-experience-design-md.md",
+      "selector": "marker"
+    },
+    "design-experience-layout": {
+      "stage": "design",
+      "source": "templates/design-experience-layout.md",
+      "selector": "marker"
+    },
+    "prototype-guidelines-entry": {
+      "stage": "prototype",
+      "source": "references/guidelines/Guidelines.md",
+      "selector": "marker"
+    },
+    "prototype-core-rules": {
+      "stage": "prototype",
+      "source": "references/guidelines/Guidelines.md",
+      "selector": "marker"
+    },
+    "prototype-writing-routing": {
+      "stage": "prototype",
+      "source": "references/guidelines/Guidelines.md",
+      "selector": "marker"
+    },
+    "prototype-review-routing": {
+      "stage": "prototype",
+      "source": "references/guidelines/Guidelines.md",
+      "selector": "marker"
+    },
+    "prototype-design-md-spec": {
+      "stage": "prototype",
+      "source": "references/guidelines/foundations/design-md-spec.md",
+      "selector": "marker"
+    },
+    "preset-enterprise-light": {
+      "stage": "prototype",
+      "source": "references/guidelines/foundations/preset-enterprise-light.md",
+      "selector": "marker"
+    },
+    "preset-minimal-workbench": {
+      "stage": "prototype",
+      "source": "references/guidelines/foundations/preset-minimal-workbench.md",
+      "selector": "marker"
+    },
+    "preset-cockpit-dark": {
+      "stage": "prototype",
+      "source": "references/guidelines/foundations/preset-cockpit-dark.md",
+      "selector": "marker"
+    },
+    "layout": {
+      "stage": "prototype",
+      "source": "references/guidelines/composition/layout.md",
+      "selector": "marker"
+    },
+    "hierarchy": {
+      "stage": "prototype",
+      "source": "references/guidelines/composition/hierarchy.md",
+      "selector": "marker"
+    },
+    "surfaces": {
+      "stage": "prototype",
+      "source": "references/guidelines/composition/surfaces.md",
+      "selector": "marker"
+    },
+    "navigation": {
+      "stage": "prototype",
+      "source": "references/guidelines/components/navigation.md",
+      "selector": "marker"
+    },
+    "actions-and-forms": {
+      "stage": "prototype",
+      "source": "references/guidelines/components/actions-and-forms.md",
+      "selector": "marker"
+    },
+    "data-and-charts": {
+      "stage": "prototype",
+      "source": "references/guidelines/components/data-and-charts.md",
+      "selector": "marker"
+    },
+    "polish-and-review": {
+      "stage": "prototype",
+      "source": "references/guidelines/components/polish-and-review.md",
       "selector": "marker"
     },
     "verification-oracle-rule-types": {

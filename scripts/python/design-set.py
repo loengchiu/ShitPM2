@@ -39,12 +39,12 @@ MULTI_REL = Path(".workflow/runtime/design-change")
 PRD_PROV_REL = Path(".workflow/provenance/prd.json")
 PROTO_PROV_REL = Path(".workflow/provenance/prototype.json")
 
-ID_RE = re.compile(r"^(MAP|SYS|CON|MOD)-\d{3}$")
+ID_RE = re.compile(r"^(MAP|SYS|CON|MOD|GUI)-\d{3}$")
 DEC_RE = re.compile(r"^DEC-\d{3}$")
-MAP_ID_RE = re.compile(r"\b(MAP|SYS|CON|MOD|DEC)-\d{3}\b")
+MAP_ID_RE = re.compile(r"\b(MAP|SYS|CON|MOD|GUI|DEC)-\d{3}\b")
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 
-VALID_TYPES = ("map", "system", "contract", "module")
+VALID_TYPES = ("map", "system", "contract", "module", "guide")
 VALID_DECISION_STATUS = ("defined", "pending", "excluded")
 VALID_TARGET_STATUS = ("current", "affected", "incomplete")
 VALID_CHECK_STATUS = ("passed", "failed", "not_run")
@@ -140,7 +140,7 @@ def check_manifest(root: Path, data: dict[str, Any]) -> list[str]:
             continue
         fid = entry.get("id")
         if not isinstance(fid, str) or not ID_RE.match(fid):
-            problems.append(f"files[{i}].id 必须匹配 (MAP|SYS|CON|MOD)-NNN: {fid!r}")
+            problems.append(f"files[{i}].id 必须匹配 (MAP|SYS|CON|MOD|GUI)-NNN: {fid!r}")
         else:
             if fid in seen_ids:
                 problems.append(f"重复文件 ID: {fid}")
@@ -176,6 +176,10 @@ def check_manifest(root: Path, data: dict[str, Any]) -> list[str]:
             for dep in deps:
                 if not isinstance(dep, str) or not ID_RE.match(dep):
                     problems.append(f"files[{i}].depends_on 含非法 ID: {dep!r}")
+                elif ftype != "guide" and dep.startswith("GUI-"):
+                    problems.append(
+                        f"files[{i}] type={ftype} 不得依赖体验指南 {dep}；只有 guide 文件可以依赖 GUI-*"
+                    )
         digest = entry.get("sha256")
         if not isinstance(digest, str) or len(digest) != 64:
             problems.append(f"files[{i}].sha256 必须是 64 位十六进制: {digest!r}")
@@ -564,6 +568,22 @@ def cmd_record_inputs(root: Path, args: argparse.Namespace) -> int:
     prov = load_provenance(root, artifact)
     id_to_entry = {e["id"]: e for e in data.get("files", [])}
     input_ids = [i.strip() for i in (args.inputs or "").split(",") if i.strip()]
+    if artifact == "prd":
+        guide_inputs = [i for i in input_ids if i.startswith("GUI-")]
+        if guide_inputs:
+            _emit({"ok": False, "errors": [
+                f"PRD 不得登记体验指南输入: {guide_inputs}。体验指南只服务原型，不是 PRD 事实源"
+            ]})
+            return 2
+    if artifact == "prototype":
+        guide_ids = sorted(e["id"] for e in data.get("files", [])
+                           if isinstance(e, dict) and e.get("type") == "guide")
+        missing_guides = [gid for gid in guide_ids if gid not in input_ids]
+        if missing_guides:
+            _emit({"ok": False, "errors": [
+                f"Prototype 依据必须包含清单中全部 guide 文件 ID，缺少: {missing_guides}"
+            ]})
+            return 2
     missing = [i for i in input_ids if i not in id_to_entry]
     if missing:
         _emit({"ok": False, "errors": [f"design_inputs 引用不存在的文件 ID: {missing}"]})
@@ -785,14 +805,16 @@ def _staged_provenance_updates(root: Path, active: dict[str, Any],
     """对受影响的 provenance 生成候选内容。返回 {artifact: 候选数据}。
 
     semantic=organization（纯组织变化：文件移动/拆分/排版/措辞）时只更新指纹，
-    下游保持 current；semantic=fact（事实变化）时标记 affected + not_run。
+    下游保持 current；semantic=fact（事实变化）时标记 affected + not_run；
+    semantic=experience（体验蓝图变化）只更新 Prototype，绝不触碰 PRD。
     candidate_manifest 提供变化后的新指纹（organization 分支使用）。
     """
     mode = active.get("mode", "multi")
     sdir = staged_dir(root, mode)
     changed_ids = [e["id"] for e in _active_entries(active)]
     out: dict[str, list[dict[str, Any]]] = {}
-    for artifact in ("prd", "prototype"):
+    artifacts = ("prototype",) if semantic == "experience" else ("prd", "prototype")
+    for artifact in artifacts:
         prov_path = provenance_path(root, artifact)
         if not prov_path.is_file():
             continue
@@ -889,6 +911,19 @@ def _commit(root: Path, active: dict[str, Any], args: argparse.Namespace) -> int
     if active.get("phase") not in ("staging", "replacing", "verifying"):
         _emit({"ok": False, "errors": [f"未知事务阶段: {active.get('phase')}"]})
         return 1
+    if getattr(args, "semantic", "fact") == "experience":
+        data, manifest_problems = load_manifest(root)
+        if data is None:
+            _emit({"ok": False, "errors": manifest_problems})
+            return 1
+        entry_types = {e.get("id"): e.get("type") for e in data.get("files", []) if isinstance(e, dict)}
+        non_guide = [e["id"] for e in _active_entries(active)
+                     if entry_types.get(e.get("id")) != "guide"]
+        if non_guide:
+            _emit({"ok": False, "errors": [
+                f"--semantic experience 只允许提交 guide 文件，本次事务混入: {non_guide}"
+            ]})
+            return 2
     sdir = staged_dir(root, mode)
     problems = _verify_staged(active, sdir)
     if problems:
@@ -904,6 +939,7 @@ def _commit(root: Path, active: dict[str, Any], args: argparse.Namespace) -> int
         _emit({"ok": False, "errors": problems, "note": "检查失败，正式文件保持修改前状态"})
         return 2
     active["phase"] = "replacing"
+    active["semantic"] = args.semantic
     write_active(root, mode, active)
     # 准备候选 artifacts
     (sdir / "candidate-manifest.json").write_text(
@@ -942,9 +978,14 @@ def check_manifest_against(root: Path, active: dict[str, Any], candidate: dict[s
     # 结构与依赖校验（不重复计算 set_sha256，避免正式文件指纹干扰）
     ids = {e.get("id") for e in candidate.get("files", [])}
     for entry in candidate.get("files", []):
+        ftype = entry.get("type")
         for dep in entry.get("depends_on", []):
             if dep not in ids:
                 problems.append(f"{entry.get('id')}.depends_on 引用不存在的 ID: {dep}")
+            if isinstance(dep, str) and ftype != "guide" and dep.startswith("GUI-"):
+                problems.append(
+                    f"{entry.get('id')} type={ftype} 不得依赖体验指南 {dep}；只有 guide 文件可以依赖 GUI-*"
+                )
     return problems
 
 
@@ -1002,7 +1043,7 @@ def cmd_recover(root: Path, args: argparse.Namespace) -> int:
     staged_complete = all((sdir / _backup_stem(e)).is_file() for e in entries)
     if staged_complete and active.get("phase") in ("replacing", "verifying"):
         # 完成已准备完整的新状态
-        rc = _commit(root, active, argparse.Namespace(semantic="fact"))
+        rc = _commit(root, active, argparse.Namespace(semantic=active.get("semantic", "fact")))
         if rc == 0:
             _emit({"ok": True, "mode": mode, "recover": "completed_new_state"})
         return rc
@@ -1056,7 +1097,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("commit-single", help="检查并提交单文件、候选清单和实际受影响的 provenance")
     p.add_argument("--project-root", required=True)
-    p.add_argument("--semantic", choices=["fact", "organization"], default="fact")
+    p.add_argument("--semantic", choices=["fact", "organization", "experience"], default="fact")
 
     p = sub.add_parser("begin", help="创建多文件 active.json、staged 和 backup")
     p.add_argument("--project-root", required=True)
@@ -1064,7 +1105,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("commit", help="检查并提交多文件修改")
     p.add_argument("--project-root", required=True)
-    p.add_argument("--semantic", choices=["fact", "organization"], default="fact")
+    p.add_argument("--semantic", choices=["fact", "organization", "experience"], default="fact")
 
     p = sub.add_parser("recover", help="从单文件或多文件中断状态恢复旧完整集合或完成新集合")
     p.add_argument("--project-root", required=True)

@@ -35,6 +35,17 @@ RETIRED_DOCS = (
     ("references", "prototype-shell.md"),
     ("references", "prototype-component-behavior.md"),
     ("references", "prototype-role-permission.md"),
+    ("references", "prototype-visual-spec.md"),
+    ("references", "prototype-visual-craft.md"),
+    ("references/design-sources/ant-design-official", "ADAPTATION.md"),
+    ("references/design-sources/ant-design-official", "components_Chart.md"),
+    ("references/design-sources/ant-design-official", "components_DescriptionList.md"),
+    ("references/design-sources/ant-design-official", "components_Form.md"),
+    ("references/design-sources/ant-design-official", "components_List.md"),
+    ("references/design-sources/ant-design-official", "components_Table.md"),
+    ("references/design-sources/ant-design-official", "layout.md"),
+    ("references/design-sources/interface-design", "craft-rules.md"),
+    ("references/design-sources/interface-design", "system-template.md"),
 )
 RETIRED_DIRS = ("test-fixture/design-orchestration", "design-rule-cache", ".tmp-fusion")
 DIRECT_REGRESSION_SCRIPTS = (
@@ -42,6 +53,7 @@ DIRECT_REGRESSION_SCRIPTS = (
     "test-design-set.py",
     "test-prototype-consistency-check.py",
     "test-prototype-mark-notes.py",
+    "test-native-prototype.py",
 )
 
 
@@ -116,10 +128,12 @@ def test_retained_tools_still_exist() -> None:
         "prd-consistency-check.py",
         "prototype-consistency-check.py",
         "prototype-mark-notes.py",
+        "context-pack.py",
         "source-index.py",
         "context-runtime-check.py",
     ):
         check((ROOT / "scripts/python" / name).is_file(), f"应保留工具缺失: {name}")
+    check((ROOT / "scripts" / "prototype-inspect.mjs").is_file(), "应保留工具缺失: scripts/prototype-inspect.mjs")
 
 
 def test_direct_regression_scripts() -> None:

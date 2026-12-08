@@ -424,7 +424,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description='按 bundle manifest 编译 ShitPM Design / PRD 运行时上下文包')
     parser.add_argument('--project-root', type=Path, default=Path.cwd(), help='业务项目根目录，默认当前目录')
     parser.add_argument('--bundle-root', type=Path, default=ROOT, help='ShitPM bundle 根目录，默认脚本所在 bundle')
-    parser.add_argument('--stage', required=True, choices=['design', 'prd'])
+    parser.add_argument('--stage', required=True, choices=['design', 'prd', 'prototype'])
     parser.add_argument('--mode', choices=['simple', 'full'])
     parser.add_argument('--pass', dest='pass_name')
     parser.add_argument('--role', help='Sub-agent 角色；指定后按 manifest 白名单校验 pack')

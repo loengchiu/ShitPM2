@@ -120,6 +120,8 @@ def check_selection(module) -> None:
             ('design', 'full', 'writing', ['state', 'permissions'], []),
             ('prd', None, 'writing', [], []),
             ('prd', None, 'module', ['scenes'], []),
+            ('prototype', None, 'writing', ['layout', 'hierarchy'], []),
+            ('prototype', None, 'review', ['polish-and-review'], []),
         ]
         for stage, mode, pass_name, cards, examples in cases:
             _, section_ids = module.resolve_selection(manifest, stage, mode, pass_name, [], cards, examples, None)
@@ -172,6 +174,34 @@ def check_selection(module) -> None:
             fail('PRD scenes 路径未装载 prd-verification-scenes')
         if 'prd-card-data' in prd_scenes_ids:
             fail('PRD 非数据路径误装载 prd-card-data')
+
+        prototype_pack = manifest['stages']['prototype']['packs']['prototype-guidelines']
+        card_sections = prototype_pack.get('card_sections', {})
+        if len(card_sections) != 11:
+            fail(f'prototype-guidelines 的 card_sections 必须为 11 张，实际 {len(card_sections)}')
+        for required in (
+            'prototype-design-md-spec', 'preset-enterprise-light', 'preset-minimal-workbench',
+            'preset-cockpit-dark', 'layout', 'hierarchy', 'surfaces', 'navigation',
+            'actions-and-forms', 'data-and-charts', 'polish-and-review',
+        ):
+            if required not in card_sections:
+                fail(f'prototype-guidelines 缺少短卡: {required}')
+        _, prototype_ids = module.resolve_selection(
+            manifest, 'prototype', None, 'writing', [], ['layout', 'hierarchy', 'surfaces', 'data-and-charts'], [], None,
+        )
+        for required in ('layout', 'hierarchy', 'surfaces', 'data-and-charts', 'prototype-guidelines-entry', 'prototype-core-rules'):
+            if required not in prototype_ids:
+                fail(f'prototype writing 按需装载缺少章节: {required}')
+        _, design_experience_ids = module.resolve_selection(
+            manifest, 'design', 'simple', 'writing', ['design-experience'], [], [], None,
+        )
+        for required in ('design-design-md-spec', 'design-experience-design-md', 'design-experience-layout'):
+            if required not in design_experience_ids:
+                fail(f'design-experience pack 缺少章节: {required}')
+        if 'prototype-design-md-spec' in design_experience_ids:
+            fail('design-experience pack 不得装载 prototype-design-md-spec')
+        if 'design-design-md-spec' in prototype_ids:
+            fail('prototype 阶段不得装载 design-design-md-spec')
 
         # 验证 D-8 applicability unknown 归一：unknown 不装载对应 card
         _, unknown_ids = module.resolve_selection(
@@ -255,7 +285,45 @@ def check_runtime_script_behaviors() -> None:
                         fail(f'context-pack dry-run 未输出超预算结果: {dry_run}')
                 except json.JSONDecodeError as exc:
                     fail(f'context-pack dry-run 输出不是 JSON: {exc}')
+            for command in (
+                [
+                    sys.executable, str(PACK_SCRIPT), '--bundle-root', str(ROOT),
+                    '--project-root', str(ROOT), '--stage', 'design',
+                    '--pack', 'design-experience', '--dry-run',
+                ],
+                [
+                    sys.executable, str(PACK_SCRIPT), '--bundle-root', str(ROOT),
+                    '--project-root', str(ROOT), '--stage', 'prototype', '--pass', 'writing',
+                    '--card', 'layout', '--card', 'hierarchy', '--dry-run',
+                ],
+            ):
+                completed = subprocess.run(command, capture_output=True, text=True, encoding='utf-8')
+                if completed.returncode != 0:
+                    fail(f'context-pack 新阶段 dry-run 失败: {" ".join(command[-5:])}: {completed.stderr.strip()}')
+                else:
+                    try:
+                        json.loads(completed.stdout)
+                    except json.JSONDecodeError as exc:
+                        fail(f'context-pack 新阶段 dry-run 输出不是 JSON: {exc}')
     if stage is not None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            active_dir = root / '.workflow' / 'runtime' / 'design-change' / 'single'
+            active_dir.mkdir(parents=True)
+            (active_dir / 'active.json').write_text(
+                json.dumps({'phase': 'staging', 'files': [{'id': 'GUI-001'}, {'id': 'GUI-002'}]}, ensure_ascii=False),
+                encoding='utf-8',
+            )
+            experience = stage.design_change_status(root)
+            if experience.get('kind') != 'experience':
+                fail(f'全 GUI 事务未输出 experience: {experience}')
+            (active_dir / 'active.json').write_text(
+                json.dumps({'phase': 'staging', 'files': [{'id': 'GUI-001'}, {'id': 'MOD-001'}]}, ensure_ascii=False),
+                encoding='utf-8',
+            )
+            mixed = stage.design_change_status(root)
+            if mixed.get('kind') != 'business_or_organization':
+                fail(f'混入业务文件的事务未输出 business_or_organization: {mixed}')
         with tempfile.TemporaryDirectory() as temp_dir:
             custom_bundle = Path(temp_dir) / 'bundle'
             result = stage.collect_context(ROOT, bundle_root=custom_bundle)

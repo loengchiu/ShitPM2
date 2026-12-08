@@ -51,6 +51,7 @@
 | 34. 高影响规则有验证条目 | 命中计算、状态、权限、事件、映射或生命周期类型的规则没有验证条目，或验证包缺失而正文未说明不适用 | [规则验证包与预期来源规范](../references/verification-and-oracle.md) | P1 | `content` / 规则位置 |
 | 35. 预期来源与独立性达标 | 高影响规则的验证条目全部只有 `ai_inference` 预期来源，或独立性全部为 `self_review` 与 `ai_inference` 组合，且没有 `evidence_gap` 记录 | [规则验证包与预期来源规范](../references/verification-and-oracle.md) | P1；高影响规则受影响时 P0 | `content` / 规则位置 |
 | 36. 验证包与 Design 一致 | 验证包中的规则描述、预期输出或来源与 Design 正文冲突；`stale` 条目被当作有效证据 | [规则验证包与预期来源规范](../references/verification-and-oracle.md) | P1 | `consistency` / 规则位置 |
+| 37. 体验蓝图完整（按需） | 仅当项目存在 `output/design/体验指南/` 或含 Prototype 交付目标时触发：`DESIGN.md` 七段缺失；`页面布局方案.md` 的 `### 页面布局：<页面名>` 与 Design 页面清单不能逐字对应；体验文件出现英文业务名或与业务事实混写。纯 PRD 项目标不适用 | [体验指南规范](../references/guidelines/foundations/design-md-spec.md)；[体验蓝图模板](../templates/design-experience-design-md.md) | P1 | `consistency` / 体验指南 |
 
 ## 审查覆盖要求
 
