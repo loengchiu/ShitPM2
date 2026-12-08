@@ -289,6 +289,231 @@ def test_invalid_failure_reference() -> None:
     expect_compile_code("失败引用非法状态", design, "invalid_failure_reference")
 
 
+def compile_payload(design: str, rel: str = "模块设计/订单/订单.md", module: str = "订单") -> tuple[int, dict]:
+    with tempfile.TemporaryDirectory(prefix="spm-md-") as tmp:
+        root = Path(tmp)
+        write_manifest(root, [{"id": "MOD-001", "path": rel, "type": "module", "module": module, "content": design}])
+        result = compile_design(root)
+        return result.returncode, json_out(result)
+
+
+def diagnostic_codes(data: dict) -> set[str]:
+    return {item.get("code") for item in data.get("diagnostics", []) if isinstance(item, dict)}
+
+
+def test_missing_transition_role_variants() -> None:
+    base = module_design()
+    row = "| 提交 | 订单 | 「草稿」 | 「已提交」 | 编制人 | 内容非空 | 失败时回到「草稿」 |"
+    for value in ("", "—", "-", "无"):
+        replaced = f"| 提交 | 订单 | 「草稿」 | 「已提交」 | {value} | 内容非空 | 失败时回到「草稿」 |"
+        expect_compile_code(f"空执行角色 {value!r}", base.replace(row, replaced), "missing_transition_role")
+
+    missing_column = """| 动作名 | 所属对象 | 前置状态 | 目标状态 | 前置条件与副作用 | 失败与逆向 |
+| --- | --- | --- | --- | --- | --- |
+| 提交 | 订单 | 「草稿」 | 「已提交」 | 内容非空 | 失败时回到「草稿」 |
+| 审核通过 | 订单 | 「已提交」 | 「已归档」 | 锁定最终版本 | 失败时回到「已提交」 |
+"""
+    expect_compile_code("缺执行角色列", module_design(transitions=missing_column), "missing_transition_role")
+
+    system_design = base.replace(
+        "| 提交 | 订单 | 「草稿」 | 「已提交」 | 编制人 |",
+        "| 提交 | 订单 | 「草稿」 | 「已提交」 | 系统 |",
+    )
+    returncode, data = compile_payload(system_design)
+    assert returncode == 0, data
+    assert data["errors"] == [], data["errors"]
+
+
+def test_state_dup_transition_warning_info_and_no_overlap() -> None:
+    transitions_warning = """| 动作名 | 所属对象 | 前置状态 | 目标状态 | 执行角色 | 前置条件与副作用 | 失败与逆向 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 提交 | 订单 | 「草稿」 | 「已提交」 | 编制人 | 内容非空 | 失败时回到「草稿」 |
+| 提交 | 订单 | 「草稿」 | 「已提交」 | 编制人 | 内容非空 | 失败时回到「草稿」 |
+| 审核通过 | 订单 | 「已提交」 | 「已归档」 | 负责人 | 锁定最终版本 | 失败时回到「已提交」 |
+"""
+    returncode, data = compile_payload(module_design(transitions=transitions_warning))
+    assert returncode == 0, data
+    duplicate = [item for item in data["diagnostics"] if item.get("code") == "state_dup_transition"]
+    assert duplicate and duplicate[0]["severity"] == "warning", data["diagnostics"]
+
+    transitions_info = transitions_warning.replace("| 编制人 |", "| 系统 |")
+    returncode, data = compile_payload(module_design(transitions=transitions_info))
+    assert returncode == 0, data
+    duplicate = [item for item in data["diagnostics"] if item.get("code") == "state_dup_transition"]
+    assert duplicate and duplicate[0]["severity"] == "info", data["diagnostics"]
+
+    transitions_no_overlap = transitions_warning.replace(
+        "| 提交 | 订单 | 「草稿」 | 「已提交」 | 编制人 |",
+        "| 提交 | 订单 | 「草稿」 | 「已提交」 | 负责人 |",
+        1,
+    )
+    returncode, data = compile_payload(module_design(transitions=transitions_no_overlap))
+    assert returncode == 0, data
+    assert "state_dup_transition" not in diagnostic_codes(data), data["diagnostics"]
+
+    transitions_empty_from = """| 动作名 | 所属对象 | 前置状态 | 目标状态 | 执行角色 | 前置条件与副作用 | 失败与逆向 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 系统初始化 | 订单 | — | 「草稿」 | 系统 | 初始化 | 失败时保持「草稿」 |
+| 系统初始化 | 订单 | — | 「草稿」 | 系统 | 初始化 | 失败时保持「草稿」 |
+| 提交 | 订单 | 「草稿」 | 「已提交」 | 编制人 | 内容非空 | 失败时回到「草稿」 |
+| 审核通过 | 订单 | 「已提交」 | 「已归档」 | 负责人 | 锁定最终版本 | 失败时回到「已提交」 |
+"""
+    returncode, data = compile_payload(module_design(transitions=transitions_empty_from))
+    assert returncode == 0, data
+    assert "state_dup_transition" not in diagnostic_codes(data), data["diagnostics"]
+
+
+def test_reverse_edge_no_forward_path_and_terminal_skip() -> None:
+    states = """| 状态名 | 英文键 | 所属对象 | 生命周期类型 | 初始状态 | 业务含义 | 可编辑性 | 是否终态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 待提交 | pending_submit | 请假单 | 单向 | 是 | 待提交 | 可编辑 | 否 |
+| 审核中 | reviewing | 请假单 | 单向 | 否 | 审核中 | 只读 | 否 |
+| 待补充 | need_more | 请假单 | 单向 | 否 | 待补充 | 可编辑 | 否 |
+| 已归档 | archived | 请假单 | 单向 | 否 | 已归档 | 只读 | 是 |
+"""
+    transitions_warning = """| 动作名 | 所属对象 | 前置状态 | 目标状态 | 执行角色 | 前置条件与副作用 | 失败与逆向 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 提交 | 请假单 | 「待提交」 | 「审核中」 | 申请人 | 提交申请 | 失败时回到「待补充」 |
+| 退回补充 | 请假单 | 「待提交」 | 「待补充」 | 审核人 | 资料不全 | 失败时保持「待提交」 |
+| 关闭 | 请假单 | 「待补充」 | 「已归档」 | 申请人 | 放弃申请 | 失败时保持「待补充」 |
+| 通过 | 请假单 | 「审核中」 | 「已归档」 | 审核人 | 审批通过 | 失败时回到「审核中」 |
+"""
+    design = module_design(states=states, transitions=transitions_warning, object_name="请假单")
+    returncode, data = compile_payload(design, rel="模块设计/请假审批/请假审批.md", module="请假审批")
+    assert returncode == 0, data
+    reverse = [item for item in data["diagnostics"] if item.get("code") == "reverse_edge_no_forward_path"]
+    assert reverse and reverse[0]["severity"] == "warning", data["diagnostics"]
+    assert reverse[0]["state"] == "待补充", reverse
+
+    terminal_design = design.replace("失败时回到「待补充」", "失败时回到「已归档」")
+    returncode, data = compile_payload(terminal_design, rel="模块设计/请假审批/请假审批.md", module="请假审批")
+    assert returncode == 0, data
+    assert "reverse_edge_no_forward_path" not in diagnostic_codes(data), data["diagnostics"]
+
+    transitions_reachable = transitions_warning.replace(
+        "| 关闭 | 请假单 | 「待补充」 | 「已归档」 | 申请人 | 放弃申请 | 失败时保持「待补充」 |",
+        "| 关闭 | 请假单 | 「待补充」 | 「待提交」 | 申请人 | 放弃申请 | 失败时保持「待补充」 |",
+    )
+    reachable_design = module_design(states=states, transitions=transitions_reachable, object_name="请假单")
+    returncode, data = compile_payload(reachable_design, rel="模块设计/请假审批/请假审批.md", module="请假审批")
+    assert returncode == 0, data
+    assert "reverse_edge_no_forward_path" not in diagnostic_codes(data), data["diagnostics"]
+
+    undefined_design = design.replace("失败时回到「待补充」", "失败时回到「已作废」")
+    returncode, data = compile_payload(undefined_design, rel="模块设计/请假审批/请假审批.md", module="请假审批")
+    assert returncode == 1, data
+    assert "invalid_failure_reference" in {item.get("code") for item in data["errors"]}, data["errors"]
+    assert "reverse_edge_no_forward_path" not in diagnostic_codes(data), data["diagnostics"]
+
+
+WAREHOUSE_STATES = """| 状态名 | 英文键 | 所属对象 | 生命周期类型 | 初始状态 | 业务含义 | 可编辑性 | 是否终态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 待收货 | pending_receipt | 入库单 | 单向 | 是 | 等待收货 | 可编辑 | 否 |
+| 已入库 | received | 入库单 | 单向 | 否 | 已入库 | 只读 | 是 |
+"""
+
+WAREHOUSE_TRANSITIONS = """| 动作名 | 所属对象 | 前置状态 | 目标状态 | 执行角色 | 前置条件与副作用 | 失败与逆向 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 确认收货 | 入库单 | 「待收货」 | 「已入库」 | 仓管员 | 记录入库时间 | 失败时回到「待收货」 |
+"""
+
+LEAVE_STATES = """| 状态名 | 英文键 | 所属对象 | 生命周期类型 | 初始状态 | 业务含义 | 可编辑性 | 是否终态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 待审批 | pending_approval | 请假单 | 单向 | 是 | 等待审批 | 可编辑 | 否 |
+| 已通过 | approved | 请假单 | 单向 | 否 | 审批通过 | 只读 | 是 |
+"""
+
+LEAVE_TRANSITIONS = """| 动作名 | 所属对象 | 前置状态 | 目标状态 | 执行角色 | 前置条件与副作用 | 失败与逆向 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 审批通过 | 请假单 | 「待审批」 | 「已通过」 | 主管 | 审批通过 | 失败时回到「待审批」 |
+"""
+
+
+def test_cross_module_warehouse_positive_and_leave_negative() -> None:
+    warehouse = module_design(
+        states=WAREHOUSE_STATES, transitions=WAREHOUSE_TRANSITIONS, object_name="入库单",
+    )
+    leave_states = """| 状态名 | 英文键 | 所属对象 | 生命周期类型 | 初始状态 | 业务含义 | 可编辑性 | 是否终态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 待提交 | pending_submit | 请假单 | 单向 | 是 | 待提交 | 可编辑 | 否 |
+| 审核中 | reviewing | 请假单 | 单向 | 否 | 审核中 | 只读 | 否 |
+| 待补充 | need_more | 请假单 | 单向 | 否 | 待补充 | 可编辑 | 否 |
+| 已归档 | archived | 请假单 | 单向 | 否 | 已归档 | 只读 | 是 |
+"""
+    leave_transitions = """| 动作名 | 所属对象 | 前置状态 | 目标状态 | 执行角色 | 前置条件与副作用 | 失败与逆向 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 提交 | 请假单 | 「待提交」 | 「审核中」 | 申请人 | 提交申请 | 失败时回到「待补充」 |
+| 退回补充 | 请假单 | 「待提交」 | 「待补充」 | 审核人 | 资料不全 | 失败时保持「待提交」 |
+| 关闭 | 请假单 | 「待补充」 | 「已归档」 | 申请人 | 放弃申请 | 失败时保持「待补充」 |
+| 通过 | 请假单 | 「审核中」 | 「已归档」 | 审核人 | 审批通过 | 失败时回到「审核中」 |
+"""
+    leave = module_design(states=leave_states, transitions=leave_transitions, object_name="请假单")
+    with tempfile.TemporaryDirectory(prefix="spm-md-") as tmp:
+        root = Path(tmp)
+        write_manifest(root, [
+            {"id": "MOD-001", "path": "模块设计/仓储入库/仓储入库.md", "type": "module", "module": "仓储入库", "content": warehouse},
+            {"id": "MOD-002", "path": "模块设计/请假审批/请假审批.md", "type": "module", "module": "请假审批", "content": leave},
+        ])
+        result = compile_design(root)
+        data = json_out(result)
+        assert result.returncode == 0, result.stdout
+        assert data["errors"] == [], data["errors"]
+        diagnostics = [item for item in data["diagnostics"] if item.get("code") in {"state_dup_transition", "reverse_edge_no_forward_path"}]
+        assert len(diagnostics) == 1, data["diagnostics"]
+        assert diagnostics[0]["code"] == "reverse_edge_no_forward_path", diagnostics
+        assert diagnostics[0]["object"] == "请假单", diagnostics
+
+
+def test_cross_module_warehouse_negative_and_leave_positive() -> None:
+    warehouse_transitions = WAREHOUSE_TRANSITIONS + "| 确认收货 | 入库单 | 「待收货」 | 「已入库」 | 仓管员 | 重复登记 | 失败时回到「待收货」 |\n"
+    warehouse = module_design(
+        states=WAREHOUSE_STATES, transitions=warehouse_transitions, object_name="入库单",
+    )
+    leave = module_design(states=LEAVE_STATES, transitions=LEAVE_TRANSITIONS, object_name="请假单")
+    with tempfile.TemporaryDirectory(prefix="spm-md-") as tmp:
+        root = Path(tmp)
+        write_manifest(root, [
+            {"id": "MOD-001", "path": "模块设计/仓储入库/仓储入库.md", "type": "module", "module": "仓储入库", "content": warehouse},
+            {"id": "MOD-002", "path": "模块设计/请假审批/请假审批.md", "type": "module", "module": "请假审批", "content": leave},
+        ])
+        result = compile_design(root)
+        data = json_out(result)
+        assert result.returncode == 0, result.stdout
+        assert data["errors"] == [], data["errors"]
+        diagnostics = [item for item in data["diagnostics"] if item.get("code") in {"state_dup_transition", "reverse_edge_no_forward_path"}]
+        assert len(diagnostics) == 1, data["diagnostics"]
+        assert diagnostics[0]["code"] == "state_dup_transition", diagnostics
+        assert diagnostics[0]["object"] == "入库单", diagnostics
+
+
+def test_state_machine_isolation_across_modules_with_same_object_name() -> None:
+    states = """| 状态名 | 英文键 | 所属对象 | 生命周期类型 | 初始状态 | 业务含义 | 可编辑性 | 是否终态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 草稿 | draft | 单据 | 单向 | 是 | 编制中 | 可编辑 | 否 |
+| 已提交 | submitted | 单据 | 单向 | 否 | 已提交 | 只读 | 是 |
+"""
+    transitions = """| 动作名 | 所属对象 | 前置状态 | 目标状态 | 执行角色 | 前置条件与副作用 | 失败与逆向 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 提交 | 单据 | 「草稿」 | 「已提交」 | 审核人 | 提交单据 | 失败时回到「草稿」 |
+"""
+    warehouse = module_design(states=states, transitions=transitions, object_name="单据")
+    leave = module_design(states=states, transitions=transitions, object_name="单据")
+    with tempfile.TemporaryDirectory(prefix="spm-md-") as tmp:
+        root = Path(tmp)
+        write_manifest(root, [
+            {"id": "MOD-001", "path": "模块设计/仓储入库/仓储入库.md", "type": "module", "module": "仓储入库", "content": warehouse},
+            {"id": "MOD-002", "path": "模块设计/请假审批/请假审批.md", "type": "module", "module": "请假审批", "content": leave},
+        ])
+        result = compile_design(root)
+        data = json_out(result)
+        assert result.returncode == 0, result.stdout
+        index = json.loads((root / ".workflow" / "runtime" / "context" / "design" / "index" / "design-index.json").read_text(encoding="utf-8"))
+        machines = [item for item in index["state_machines"] if item.get("entity") == "单据"]
+        assert len(machines) == 2, machines
+        assert {item.get("source_file_id") for item in machines} == {"MOD-001", "MOD-002"}, machines
+        assert "state_dup_transition" not in diagnostic_codes(data), data["diagnostics"]
+
+
 def write_prototype(root: Path, workflow: str, design: str) -> None:
     src = root / "output" / "prototype" / "src"
     src.mkdir(parents=True, exist_ok=True)
@@ -311,8 +536,8 @@ WORKFLOW_OK = """export const workflows = {
       archived: { label: '已归档' },
     },
     actions: [
-      { key: 'submit', label: '提交', from: ['draft'], next: ['submitted'] },
-      { key: 'approve', label: '审核通过', from: ['submitted'], next: ['archived'] },
+      { key: 'submit', label: '提交', from: ['draft'], next: ['submitted'], roles: ['编制人'] },
+      { key: 'approve', label: '审核通过', from: ['submitted'], next: ['archived'], roles: ['负责人'] },
     ],
   },
 };
@@ -578,9 +803,11 @@ def test_legacy_state_table_still_compatible() -> None:
         blocked = {
             "missing_state_object_column", "invalid_lifecycle_type", "invalid_initial_flag",
             "invalid_editable_value", "invalid_state_key", "non_terminal_without_outgoing",
+            "missing_transition_role", "state_dup_transition", "reverse_edge_no_forward_path",
         }
         assert not [e for e in data.get("errors", []) if e.get("code") in blocked], data["errors"]
         assert any(d.get("code") == "legacy_state_table" for d in data.get("diagnostics", [])), data.get("diagnostics")
+        assert not [d for d in data.get("diagnostics", []) if d.get("code") in blocked], data.get("diagnostics")
 
 
 def test_legacy_only_project_with_label_keeps_set_matching() -> None:
@@ -615,7 +842,7 @@ def test_legacy_only_project_with_label_keeps_set_matching() -> None:
       archived: { label: '已归档' },
     },
     actions: [
-      { key: 'submit', label: '提交', from: ['draft'], next: ['archived'] },
+      { key: 'submit', label: '提交', from: ['draft'], next: ['archived'], roles: ['编制人'] },
     ],
   },
 };
@@ -718,6 +945,12 @@ def main() -> int:
         test_cycle_without_terminal_is_legal,
         test_multiple_initial_entries_are_legal_and_unreachable_is_reported,
         test_invalid_failure_reference,
+        test_missing_transition_role_variants,
+        test_state_dup_transition_warning_info_and_no_overlap,
+        test_reverse_edge_no_forward_path_and_terminal_skip,
+        test_cross_module_warehouse_positive_and_leave_negative,
+        test_cross_module_warehouse_negative_and_leave_positive,
+        test_state_machine_isolation_across_modules_with_same_object_name,
         test_state_key_mismatch,
         test_action_label_mismatch,
         test_generic_action_label_is_whitelisted,

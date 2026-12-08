@@ -699,6 +699,8 @@ def _ancestor_id(node: dict[str, Any] | None, entity_type: str) -> str | None:
 _SM_KEYWORD_RE = re.compile(r"(?:状态机|生命周期|状态流转)")
 _STATE_TARGET_PLACEHOLDER_RE = re.compile(r"^(?:—|-|无|N/A|无(?:恢复|下一|后续)?状态机?)$")
 _STATE_KEY_RE = re.compile(r"^[a-z0-9_]+$")
+_ROLE_SPLIT_RE = re.compile(r"[、,，/／]+")
+_MISSING_ROLE_VALUES = {"", "—", "-", "无"}
 _QUOTED_STATE_RE = re.compile(r"「([^」]+)」")
 
 STATE_LIST_HEADERS = (
@@ -1062,6 +1064,15 @@ def _extract_state_machines(content: str) -> tuple[list[dict[str, Any]], list[di
                 "failure_states": failure_states,
                 "line": row_line,
             }
+            if transition["operator"] in _MISSING_ROLE_VALUES:
+                errors.append({
+                    "code": "missing_transition_role",
+                    "message": f"迁移“{action}”缺少执行角色，必须写清执行角色；系统动作写“系统”",
+                    "line": row_line,
+                    "object": obj,
+                    "action": action,
+                    "value": transition["operator"],
+                })
             transitions_by_object.setdefault(obj, []).append(transition)
 
     machines: list[dict[str, Any]] = []
@@ -1688,6 +1699,109 @@ def load_verified_index(project_root: Path) -> tuple[dict[str, Any] | None, str 
     return expected, None, True
 
 
+def _transition_roles(raw: str) -> set[str]:
+    return {part.strip() for part in _ROLE_SPLIT_RE.split(raw or "") if part.strip()}
+
+
+def _state_machine_diagnostics(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """状态机的非阻断结构诊断，只报疑似结构问题，不改退出码。"""
+    diagnostics: list[dict[str, Any]] = []
+    for machine in data.get("state_machines", []):
+        if not isinstance(machine, dict) or machine.get("legacy_state_table"):
+            continue
+        obj = str(machine.get("entity") or "")
+        source_file_id = machine.get("source_file_id")
+        transitions = [t for t in machine.get("transitions", []) if isinstance(t, dict)]
+        states = [s for s in machine.get("states", []) if isinstance(s, dict)]
+        state_names = {str(s.get("name")) for s in states}
+        terminal_names = {
+            str(s.get("name")) for s in states
+            if s.get("is_terminal") or s.get("terminal")
+        }
+        forward_edges: dict[str, set[str]] = {}
+        for trans in transitions:
+            for from_state in trans.get("from_states", []):
+                forward_edges.setdefault(str(from_state), set()).update(
+                    str(to_state) for to_state in trans.get("to_states", [])
+                )
+
+        groups: dict[tuple[tuple[str, ...], tuple[str, ...]], list[dict[str, Any]]] = {}
+        for trans in transitions:
+            from_states = tuple(trans.get("from_states", []))
+            to_states = tuple(trans.get("to_states", []))
+            if not from_states or not to_states:
+                continue
+            key = (tuple(sorted(from_states)), tuple(sorted(to_states)))
+            groups.setdefault(key, []).append(trans)
+        for (from_key, to_key), group in groups.items():
+            for index, first in enumerate(group):
+                for second in group[index + 1:]:
+                    roles = _transition_roles(str(first.get("operator") or "")) & _transition_roles(str(second.get("operator") or ""))
+                    if not roles:
+                        continue
+                    human_roles = roles - {"系统"}
+                    severity = "warning" if human_roles else "info"
+                    diagnostics.append({
+                        "code": "state_dup_transition",
+                        "severity": severity,
+                        "message": (
+                            f"对象“{obj}”存在同前置、同目标的重复迁移："
+                            f"“{'、'.join(from_key)}”→“{'、'.join(to_key)}”，执行角色交集："
+                            f"{'、'.join(sorted(roles))}"
+                        ),
+                        "object": obj,
+                        "state": "→".join((("、".join(from_key)), ("、".join(to_key)))),
+                        "line": second.get("line"),
+                        "source_file_id": source_file_id,
+                        "actions": [first.get("action"), second.get("action")],
+                        "roles": sorted(roles),
+                    })
+
+        for trans in transitions:
+            from_states = [str(item) for item in trans.get("from_states", [])]
+            if not from_states:
+                continue
+            for failure_state in dict.fromkeys(str(item) for item in trans.get("failure_states", [])):
+                if failure_state not in state_names:
+                    continue
+                if failure_state in terminal_names:
+                    continue
+                if failure_state in from_states:
+                    continue
+                reachable = {failure_state}
+                queue = [failure_state]
+                while queue:
+                    current = queue.pop()
+                    for next_state in forward_edges.get(current, set()):
+                        if next_state in reachable:
+                            continue
+                        reachable.add(next_state)
+                        queue.append(next_state)
+                if reachable & set(from_states):
+                    continue
+                diagnostics.append({
+                    "code": "reverse_edge_no_forward_path",
+                    "severity": "warning",
+                    "message": (
+                        f"对象“{obj}”的失败或逆向状态“{failure_state}”无法沿正向流转回到前置状态"
+                        f"“{'、'.join(from_states)}”，回退后没有正向出路"
+                    ),
+                    "object": obj,
+                    "state": failure_state,
+                    "line": trans.get("line"),
+                    "source_file_id": source_file_id,
+                    "action": trans.get("action"),
+                })
+
+    diagnostics.sort(key=lambda item: (
+        str(item.get("source_file_id") or ""),
+        str(item.get("object") or ""),
+        int(item.get("line") or 0),
+        str(item.get("code") or ""),
+    ))
+    return diagnostics
+
+
 def _extraction_diagnostics(project_root: Path, data: dict[str, Any]) -> list[dict[str, Any]]:
     """CLI 层提取诊断：让「输入非空但输出为空」与「确实没有实体」在输出上可区分。
 
@@ -1743,7 +1857,7 @@ def _extraction_diagnostics(project_root: Path, data: dict[str, Any]) -> list[di
                 "message": f"契约“{rel}”仍是旧表头，缺少「传递字段清单」列，已跳过跨模块字段校验",
                 "contract_file": rel,
             })
-    return diagnostics
+    return diagnostics + _state_machine_diagnostics(data)
 
 
 def _print_json(value: dict[str, Any]) -> None:

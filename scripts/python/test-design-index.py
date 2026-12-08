@@ -807,6 +807,86 @@ class DesignIndexTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertEqual(output["errors"], [])
 
+    def test_missing_transition_role_blocks_compile_but_check_keeps_consistency(self):
+        design = VALID_DESIGN + """
+#### 状态机：订单状态
+| 状态名 | 英文键 | 所属对象 | 生命周期类型 | 初始状态 | 业务含义 | 可编辑性 | 是否终态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 草稿 | draft | 订单 | 单向 | 是 | 编制中 | 可编辑 | 否 |
+| 已提交 | submitted | 订单 | 单向 | 否 | 已提交 | 只读 | 是 |
+
+| 动作名 | 所属对象 | 前置状态 | 目标状态 | 执行角色 | 前置条件与副作用 | 失败与逆向 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 提交 | 订单 | 「草稿」 | 「已提交」 |  | 内容非空 | 失败时回到「草稿」 |
+"""
+        self._replace_module(design)
+        code, output = self.run_cli("compile")
+        self.assertEqual(code, 1, output)
+        self.assertIn("missing_transition_role", {item["code"] for item in output["errors"]})
+
+        code, output = self.run_cli("check")
+        self.assertEqual(code, 0, output)
+        self.assertTrue(output["ok"])
+        self.assertIn("missing_transition_role", {item["code"] for item in output["errors"]})
+
+    def test_state_machine_diagnostics_are_non_blocking_and_deterministic(self):
+        design = VALID_DESIGN + """
+#### 状态机：订单状态
+| 状态名 | 英文键 | 所属对象 | 生命周期类型 | 初始状态 | 业务含义 | 可编辑性 | 是否终态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 草稿 | draft | 订单 | 单向 | 是 | 编制中 | 可编辑 | 否 |
+| 已提交 | submitted | 订单 | 单向 | 否 | 已提交 | 只读 | 否 |
+| 待补充 | need_more | 订单 | 单向 | 否 | 待补充 | 可编辑 | 否 |
+| 已归档 | archived | 订单 | 单向 | 否 | 已归档 | 只读 | 是 |
+
+| 动作名 | 所属对象 | 前置状态 | 目标状态 | 执行角色 | 前置条件与副作用 | 失败与逆向 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 提交 | 订单 | 「草稿」 | 「已提交」 | 编制人 | 内容非空 | 失败时回到「待补充」 |
+| 提交 | 订单 | 「草稿」 | 「已提交」 | 编制人 | 内容非空 | 失败时回到「待补充」 |
+| 退回补充 | 订单 | 「草稿」 | 「待补充」 | 审核人 | 资料不全 | 失败时保持「草稿」 |
+| 关闭补充 | 订单 | 「待补充」 | 「已归档」 | 申请人 | 放弃申请 | 失败时保持「待补充」 |
+| 审核通过 | 订单 | 「已提交」 | 「已归档」 | 负责人 | 锁定版本 | 失败时回到「已提交」 |
+"""
+        self._replace_module(design)
+        first = self.run_cli("compile")
+        second = self.run_cli("compile")
+        self.assertEqual(first, second)
+        code, output = first
+        self.assertEqual(code, 0, output)
+        self.assertEqual(output["errors"], [])
+        codes = {item["code"] for item in output["diagnostics"]}
+        self.assertIn("state_dup_transition", codes)
+        self.assertIn("reverse_edge_no_forward_path", codes)
+        self.assertEqual(
+            set(output["summary"]),
+            {"files", "pages", "blocks", "fields", "operations", "errors"},
+        )
+        duplicate = next(item for item in output["diagnostics"] if item["code"] == "state_dup_transition")
+        self.assertEqual(duplicate["severity"], "warning")
+        reverse = next(item for item in output["diagnostics"] if item["code"] == "reverse_edge_no_forward_path")
+        self.assertEqual(reverse["severity"], "warning")
+
+    def test_terminal_failure_target_is_skipped(self):
+        design = VALID_DESIGN + """
+#### 状态机：订单状态
+| 状态名 | 英文键 | 所属对象 | 生命周期类型 | 初始状态 | 业务含义 | 可编辑性 | 是否终态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 草稿 | draft | 订单 | 单向 | 是 | 编制中 | 可编辑 | 否 |
+| 已提交 | submitted | 订单 | 单向 | 否 | 已提交 | 只读 | 是 |
+
+| 动作名 | 所属对象 | 前置状态 | 目标状态 | 执行角色 | 前置条件与副作用 | 失败与逆向 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 提交 | 订单 | 「草稿」 | 「已提交」 | 编制人 | 内容非空 | 失败时回到「已提交」 |
+"""
+        self._replace_module(design)
+        code, output = self.run_cli("compile")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(output["errors"], [])
+        self.assertNotIn(
+            "reverse_edge_no_forward_path",
+            {item["code"] for item in output["diagnostics"]},
+        )
+
     def _replace_module(self, content: str) -> None:
         module_path = self.root / "output" / "design" / "模块设计" / "订单" / "订单管理.md"
         module_path.write_text(content, encoding="utf-8")

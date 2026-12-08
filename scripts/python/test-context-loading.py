@@ -112,6 +112,90 @@ def check_manifest(module) -> None:
             fail(f'章节未被任何 pack 引用: {section_id}')
 
 
+def check_design_card_rules(module) -> None:
+    import subprocess
+
+    commands = [
+        ('analysis', ['--stage', 'design', '--mode', 'simple', '--pass', 'analysis', '--dry-run'], 9551, None),
+        ('writing', ['--stage', 'design', '--mode', 'full', '--pass', 'writing', '--dry-run'], 30101, None),
+        ('permissions', ['--stage', 'design', '--mode', 'full', '--pass', 'writing', '--card', 'permissions', '--dry-run'], None, 31777),
+        ('fields', ['--stage', 'design', '--mode', 'full', '--pass', 'writing', '--card', 'fields', '--dry-run'], None, 31197),
+    ]
+    characters: dict[str, int] = {}
+    for name, args, expected, maximum in commands:
+        completed = subprocess.run(
+            [sys.executable, str(PACK_SCRIPT), '--bundle-root', str(ROOT), '--project-root', str(ROOT), *args],
+            capture_output=True, text=True, encoding='utf-8',
+        )
+        if completed.returncode != 0:
+            fail(f'Design 上下文 dry-run 失败: {name}: {completed.stderr.strip()}')
+            continue
+        try:
+            data = json.loads(completed.stdout)
+        except json.JSONDecodeError as exc:
+            fail(f'Design 上下文 dry-run 输出不是 JSON: {name}: {exc}')
+            continue
+        characters[name] = data.get('characters')
+        if expected is not None and characters[name] != expected:
+            fail(f'{name} 常驻字符数必须为 {expected}，实际 {characters[name]}')
+        if maximum is not None and (not isinstance(characters[name], int) or characters[name] > maximum):
+            fail(f'{name} 按需卡字符数必须不超过 {maximum}，实际 {characters[name]}')
+
+    permissions_rule_one = '职责分离必须逐个写清所有两两互斥的角色对，不只写一对。'
+    permissions_rule_two = '字段脱敏必须写清脱敏后的显示值，并逐项说明列表、详情、排序、筛选、导出、汇总是否适用同一脱敏口径，不能只写“按角色脱敏”。'
+    fields_rule_one = '同一字段有多个候选来源时，必须写清取值优先级，以及各来源同时有值或同时为空时分别取哪个。'
+    fields_rule_two = '明细行写清行粒度（按业务对象成行还是按计费段成行）及多行汇总展示方式，不能只写“按明细展示”。'
+    try:
+        manifest = module.load_manifest(ROOT)
+    except Exception as exc:
+        fail(f'无法加载 manifest 检查按需卡: {exc}')
+        return
+
+    _, analysis_ids = module.resolve_selection(manifest, 'design', 'simple', 'analysis', [], [], [], None)
+    analysis_text = '\n'.join(item['content'] for item in module.build_sections(ROOT, manifest, 'design', analysis_ids))
+    _, writing_ids = module.resolve_selection(manifest, 'design', 'full', 'writing', [], [], [], None)
+    writing_text = '\n'.join(item['content'] for item in module.build_sections(ROOT, manifest, 'design', writing_ids))
+    for sentence in (permissions_rule_one, permissions_rule_two, fields_rule_one, fields_rule_two):
+        if sentence in analysis_text:
+            fail(f'常驻 analysis 输出不得包含按需规则: {sentence}')
+        if sentence in writing_text:
+            fail(f'无 --card 的 writing 输出不得包含按需规则: {sentence}')
+
+    _, permissions_ids = module.resolve_selection(manifest, 'design', 'full', 'writing', [], ['permissions'], [], None)
+    permissions_text = '\n'.join(item['content'] for item in module.build_sections(ROOT, manifest, 'design', permissions_ids))
+    _, fields_ids = module.resolve_selection(manifest, 'design', 'full', 'writing', [], ['fields'], [], None)
+    fields_text = '\n'.join(item['content'] for item in module.build_sections(ROOT, manifest, 'design', fields_ids))
+    if permissions_rule_one not in permissions_text or permissions_rule_two not in permissions_text:
+        fail('permissions 按需卡缺少职责分离或脱敏一致性规则')
+    if fields_rule_one not in fields_text or fields_rule_two not in fields_text:
+        fail('fields 按需卡缺少来源优先级或明细行粒度规则')
+    if fields_rule_one in permissions_text or fields_rule_two in permissions_text:
+        fail('fields 规则不得进入 permissions 卡')
+    if permissions_rule_one in fields_text or permissions_rule_two in fields_text:
+        fail('permissions 规则不得进入 fields 卡')
+
+    sections = manifest['sections']
+    for sentence, expected_section in (
+        (permissions_rule_one, 'design-card-permissions'),
+        (permissions_rule_two, 'design-card-permissions'),
+        (fields_rule_one, 'design-card-fields-placement'),
+        (fields_rule_two, 'design-card-fields-placement'),
+    ):
+        owners = []
+        for section_id, spec in sections.items():
+            if spec.get('stage') != 'design':
+                continue
+            try:
+                content = module.read_section(ROOT, section_id, spec)['content']
+            except Exception as exc:
+                fail(f'读取章节失败: {section_id}: {exc}')
+                continue
+            if sentence in content:
+                owners.append(section_id)
+        if owners != [expected_section]:
+            fail(f'按需规则必须只出现在 {expected_section}，实际 {owners}: {sentence}')
+
+
 def check_selection(module) -> None:
     try:
         manifest = module.load_manifest(ROOT)
@@ -490,6 +574,7 @@ def main() -> int:
     module = load_pack_module()
     if module:
         check_manifest(module)
+        check_design_card_rules(module)
         check_selection(module)
         check_design_fragment(module)
     check_runtime_script_behaviors()

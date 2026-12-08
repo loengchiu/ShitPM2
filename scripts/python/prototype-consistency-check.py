@@ -4,7 +4,7 @@
 纯原生轻原型架构下，静态脚本只做低误报的确定性比对：
 校验 `routes.js` 路由页面与 `workflow.js` 状态/动作是否全部落在已验证 Design Index 授权集合内，
 并核对业务页手写 DOM 锚点、`data-page` 唯一输出方与同 `[data-mark-scope]` 内锚点唯一性。
-所有输出都是只读差异清单，脚本不提供 `--fix`，也不写任何产品文件。
+所有输出都是只读差异清单，脚本不提供自动修复入口，也不写任何产品文件。
 """
 
 from __future__ import annotations
@@ -876,6 +876,85 @@ def _verbatim_action_label_conflicts(
     return conflicts
 
 
+def _action_from_states(action: dict[str, Any]) -> set[str]:
+    raw_from = action.get("from")
+    if not isinstance(raw_from, list):
+        return set()
+    return {
+        item.strip() for item in raw_from
+        if isinstance(item, str) and item.strip()
+    }
+
+
+def _action_has_next(action: dict[str, Any]) -> bool:
+    next_value = action.get("next")
+    if isinstance(next_value, str):
+        return bool(next_value.strip())
+    if isinstance(next_value, list):
+        return any(isinstance(item, str) and item.strip() for item in next_value)
+    return False
+
+
+def _action_roles_valid(action: dict[str, Any]) -> bool:
+    roles = action.get("roles")
+    return (
+        isinstance(roles, list)
+        and bool(roles)
+        and all(isinstance(item, str) and item.strip() for item in roles)
+    )
+
+
+def _flow_action_invalid_conflicts(
+    flow_key: str,
+    actions: list[Any],
+    workflow_rel: str,
+) -> list[dict[str, Any]]:
+    conflicts: list[dict[str, Any]] = []
+    seen_keys: dict[str, int] = {}
+    seen_labels: list[tuple[str, set[str]]] = []
+    for action_index, action in enumerate(actions):
+        if not isinstance(action, dict):
+            continue
+        reasons: list[str] = []
+        raw_key = action.get("key")
+        key_text = raw_key.strip() if isinstance(raw_key, str) else ""
+        if key_text:
+            if key_text in seen_keys:
+                reasons.append(f"key“{key_text}”与第 {seen_keys[key_text] + 1} 个动作重复")
+            else:
+                seen_keys[key_text] = action_index
+        raw_label = action.get("label")
+        label_text = raw_label.strip() if isinstance(raw_label, str) else ""
+        from_states = _action_from_states(action)
+        if label_text:
+            for seen_label, seen_from_states in seen_labels:
+                if seen_label != label_text:
+                    continue
+                if not from_states or not seen_from_states or (from_states & seen_from_states):
+                    reasons.append(f"label“{label_text}”与前置状态相同或缺失的动作重复")
+                    break
+            seen_labels.append((label_text, from_states))
+        if _action_has_next(action) and not _action_roles_valid(action):
+            reasons.append("带 next 的动作 roles 必须是非空数组，且每项为非空角色名")
+        if not reasons:
+            continue
+        conflicts.append(_item(
+            "flow_action_invalid",
+            f"workflow.js 流程“{flow_key}”动作“{label_text or key_text or action_index + 1}”结构非法",
+            entity_type="operation",
+            name=label_text or key_text or str(action_index + 1),
+            source=workflow_rel,
+            extra={
+                "flow": flow_key,
+                "action_key": raw_key if isinstance(raw_key, str) else None,
+                "label": label_text,
+                "action_index": action_index,
+                "reasons": reasons,
+            },
+        ))
+    return conflicts
+
+
 def _is_fixture_route(route: dict[str, Any], fixture_files: list[str]) -> bool:
     page_name = route.get("page") or route.get("component")
     if not page_name:
@@ -1035,6 +1114,9 @@ def _run(root: Path, prototype_src: Path | None = None, design_manifest: Path | 
             if not isinstance(actions_list, list):
                 _fatal(f"workflow.js 中流程“{flow_key}”的 actions 必须是数组", source)
                 return {}, 2
+            classification["deterministic_conflicts"].extend(
+                _flow_action_invalid_conflicts(flow_key, actions_list, workflow_rel)
+            )
             for action in actions_list:
                 if not isinstance(action, dict):
                     continue
