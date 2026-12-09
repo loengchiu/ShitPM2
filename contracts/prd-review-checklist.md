@@ -1,6 +1,6 @@
 # PRD Review 检查项
 
-> 本文件只定义 PRD 专项审查责任。通用结论、问题分级、输出格式、独立性和停止规则见 `review-checklist.md`。
+> 本文件只定义 PRD 专项审查责任。通用结论、复审熔断、盲抽和上游同步字段见 `review-protocol.md`；公共检查约束见 `review-checklist.md`。
 > Review 只输出第二意见，不修改 PRD、Design 或决策记录，不自动推进。
 > 先审最后一个业务模块，再向前审查。每个模块先做读者任务试读，再查 Design 一致性。
 
@@ -13,6 +13,22 @@
 - [5. 确定性检查](#5-确定性检查)
 - [6. 输出](#6-输出)
 
+<!-- context:prd-review-core:start -->
+### 默认局部审查短问句
+
+先按以下 8 个问题做默认审查，命中风险时再展开对应章节：
+
+1. 模块公共规则与页面节能否支撑读者直接完成真实任务？
+2. 后端能否说出对象起点、状态推进、写入结果、失败保留和终态？
+3. 前端能否确定菜单入口、适用角色、可见范围、字段取值、操作反馈和结果去向？
+4. 测试能否直接取得输入、预期输出和精度，且不需要规则 ID 或验证包？
+5. 同一事实是否只有一处完整定义，其他位置是否只引用或简述？
+6. 结构锚点、页面平权、字段表和状态迁移表是否齐全且可定位？
+7. 数据口径、验收场景和 Design 一致性是否闭合？
+8. 输出是否包含缺陷表、覆盖摘要和未评估范围？
+
+<!-- context:prd-review-core:end -->
+<!-- context:prd-review-readers:start -->
 ## 1. 读者任务试读
 
 Review 不按章节名称逐项打勾，而是给真实读者任务。任务试读期间只读当前 PRD 模块，不查 Design、Prototype、旧 PRD 或其他模块。试读入口固定为 `模块公共规则` 与各平权页面节。
@@ -82,6 +98,8 @@ Review 不按章节名称逐项打勾，而是给真实读者任务。任务试�
 - 跨页共用规则和页面节保存同一公式、阈值或例子。
 - 同一组数值在规则和验收场景重复出现。
 
+<!-- context:prd-review-readers:end -->
+<!-- context:prd-review-content:start -->
 ## 3. 结构与读者价值
 
 | 检查项 | 判定 | 默认级别 |
@@ -186,3 +204,4 @@ python $BUNDLE/scripts/python/prd-consistency-check.py --project-root . --module
 - 未评估范围。
 
 Review 结论不改变 Design 修改状态，不自动推进阶段，也不能替代研发试读或宣布 PRD 零缺陷。
+<!-- context:prd-review-content:end -->

@@ -116,6 +116,33 @@ def module_design(
 """
 
 
+def compact_module_design(*, object_name: str = "订单", field_body: str = "- 订单编号：订单唯一业务编号\n- 金额：订单应付金额") -> str:
+    return f"""# {object_name} 模块设计
+
+### 页面：{object_name}列表
+目的：查看和处理{object_name}
+角色：运营人员
+进入条件：已登录
+数据范围：本组织{object_name}
+主要状态：无
+
+#### 区块：{object_name}信息
+目的：展示{object_name}
+
+##### 字段清单
+{field_body}
+
+##### 操作：查询
+适用角色：运营人员
+可用条件：输入条件合法
+确认：无需确认
+成功结果：刷新列表
+状态变化：无
+失败恢复：保留筛选条件并提示
+去向：仍停留在当前页面
+"""
+
+
 def compile_design(root: Path) -> subprocess.CompletedProcess[str]:
     return run(DESIGN_INDEX, "compile", "--project-root", str(root))
 
@@ -770,6 +797,71 @@ def test_single_module_without_contract_passes() -> None:
         assert result.returncode == 0, result.stdout
 
 
+CONTRACT = """# 订单交接 跨模块契约
+
+| 跨模块约定名称 | 上游模块 | 上游触发动作 | 下游模块 | 下游状态变化 | 传递字段清单 | 失败与人工保底处理 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 订单交接 | 订单 | 提交 | 履约 | 待处理 | 订单编号、金额 | 人工补录 |
+"""
+
+
+def _contract_project(root: Path, upstream: str, downstream: str, contract: str = CONTRACT) -> subprocess.CompletedProcess[str]:
+    write_manifest(root, [
+        {"id": "MOD-001", "path": "模块设计/订单/订单.md", "type": "module", "module": "订单", "content": upstream},
+        {"id": "MOD-002", "path": "模块设计/履约/履约.md", "type": "module", "module": "履约", "content": downstream},
+        {"id": "CON-001", "path": "跨模块契约/订单交接.md", "type": "contract", "content": contract},
+    ])
+    return compile_design(root)
+
+
+def test_compact_parsed_fields_exist_passes() -> None:
+    with tempfile.TemporaryDirectory(prefix="spm-md-") as tmp:
+        result = _contract_project(
+            Path(tmp),
+            compact_module_design(),
+            compact_module_design(object_name="履约", field_body="- 订单编号：订单唯一业务编号\n- 金额：订单应付金额"),
+        )
+        data = json_out(result)
+        assert result.returncode == 0, data
+        assert not [e for e in data["errors"] if e.get("code") == "module_fields_unparsed"], data["errors"]
+        assert not [e for e in data["errors"] if e.get("code") == "contract_field_missing"], data["errors"]
+
+
+def test_compact_parsed_downstream_missing_fails() -> None:
+    with tempfile.TemporaryDirectory(prefix="spm-md-") as tmp:
+        downstream = compact_module_design(object_name="履约", field_body="- 订单编号：订单唯一业务编号")
+        result = _contract_project(Path(tmp), compact_module_design(), downstream)
+        data = json_out(result)
+        assert result.returncode == 1, data
+        assert "contract_field_missing" in {e.get("code") for e in data["errors"]}, data["errors"]
+        missing = next(e for e in data["errors"] if e.get("code") == "contract_field_missing")
+        assert missing.get("field") == "金额" and missing.get("missing_side") == "下游", missing
+
+
+def test_empty_field_table_or_header_only_is_module_fields_unparsed() -> None:
+    cases = [
+        "##### 字段表\n| 字段名称 | 业务含义 |\n| --- | --- |\n",
+        "##### 字段\n",
+    ]
+    for body in cases:
+        with tempfile.TemporaryDirectory(prefix="spm-md-") as tmp:
+            upstream = compact_module_design(field_body=body)
+            result = _contract_project(Path(tmp), upstream, compact_module_design(object_name="履约"))
+            data = json_out(result)
+            assert result.returncode == 1, (body, data)
+            assert "module_fields_unparsed" in {e.get("code") for e in data["errors"]}, data["errors"]
+
+
+def test_compact_unparsed_warns_and_skips_field_comparison() -> None:
+    with tempfile.TemporaryDirectory(prefix="spm-md-") as tmp:
+        upstream = compact_module_design(field_body="- 订单编号、金额")
+        result = _contract_project(Path(tmp), upstream, compact_module_design(object_name="履约"))
+        data = json_out(result)
+        assert result.returncode == 0, data
+        assert "module_fields_unparsed" not in {e.get("code") for e in data["errors"]}, data["errors"]
+        assert "contract_field_unverifiable" in {d.get("code") for d in data.get("diagnostics", [])}, data.get("diagnostics")
+
+
 def test_legacy_state_table_still_compatible() -> None:
     legacy = """# 订单 模块设计
 
@@ -960,6 +1052,10 @@ def main() -> int:
         test_avoid_alias_conflict,
         test_single_module_glossary_works,
         test_contract_field_missing_and_unknown_module,
+        test_compact_parsed_fields_exist_passes,
+        test_compact_parsed_downstream_missing_fails,
+        test_empty_field_table_or_header_only_is_module_fields_unparsed,
+        test_compact_unparsed_warns_and_skips_field_comparison,
         test_single_module_without_contract_passes,
         test_legacy_state_table_still_compatible,
         test_legacy_only_project_with_label_keeps_set_matching,

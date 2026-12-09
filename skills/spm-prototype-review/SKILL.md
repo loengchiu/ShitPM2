@@ -11,17 +11,17 @@ Review 是独立第二意见。事实基线是被审 Prototype 登记的 Design 
 - 不自动修复、不确认、不推进，也不调用 `spm-fix`。
 - PRD 只作冲突参考；不要求 metadata、`pages.json` 或 Review 产物。
 - 每条问题按 `$BUNDLE/contracts/review-checklist.md` 标 `red`、`risk` 或 `decision`；无法判断时标 `risk` 未评估。
-- 结论只区分“有高风险需阻断”和“无高风险通过”；中低风险留待办，不凑数。
+- 高风险项写入缺陷表并标 P0；未覆盖范围写入覆盖摘要。
 
 ## 审查顺序
 
 1. **结构与输入**：读取 `.workflow/provenance/prototype.json` 的 `design_inputs`、Design 修改状态、`output/prototype/` 入口与模板边界。
    - 完成条件：Design 依据与原型源可读；存在 `index.html`、`tokens.css`、`src/base.css`、`src/app.js`、`src/routes.js`、`src/workflow.js`、`src/role.js`、`原型工具.bat`。
-   - 含 BI/驾驶舱图时核对 `assets/echarts.min.js`；只有旧 `dist/` 或缺 `src/` 记 structure P1。
+   - 含 BI/驾驶舱图时核对 `assets/echarts.min.js`；旧 `dist/` 或缺 `src/` 记 structure P1。
    - 检测到 `routes.jsx` + `vendor/runtime.js` 时按 D-5 停止业务判断，提示 2.1.x 旧模板项目需人工决定迁移。
 
 2. **浏览器与控制台**：运行 `node $BUNDLE/scripts/prototype-inspect.mjs --project-root .`（多状态详情可加 `--extra-routes`）。记录默认首跳、全部注册路由、全角色、关键弹层、console error、`devcheck.js` 告警、1440×900 横向溢出。
-   - 看图策略：`issues` 非空只看各条 `screenshot`；为空按页型最多抽看 3 张。全新生成也按页型抽样，不退化为全量看图。
+   - 看图策略：`issues` 非空只看各条 `screenshot`；为空按页型最多抽看 3 张，不退化全量看图。
    - 完成条件：白屏、路由失败、console error 与 `devcheck.js` 告警记录完整；页面加载失败按 structure P1 处理并停止后续业务语义审查。
 
 3. **确定性一致性**：
@@ -30,9 +30,9 @@ Review 是独立第二意见。事实基线是被审 Prototype 登记的 Design 
 python $BUNDLE/scripts/python/prototype-consistency-check.py --project-root .
 ```
 
-`deterministic_conflicts` 标 `red`。脚本检查 `routes.js` 页面名、`workflow.js` 状态/动作与 `设计集清单.json` 授权集合，以及 `src/pages/` 的业务锚点。字段、操作、状态落位仍须结合浏览器 DOM 与页面源码人工复核，不能把退出 0 当覆盖通过。
+`deterministic_conflicts` 标 `red`。脚本检查 `routes.js` 页面名、`workflow.js` 状态/动作与 `设计集清单.json` 授权集合，以及 `src/pages/` 的业务锚点。字段、操作、状态落位仍须结合浏览器 DOM 与页面源码人工复核。
 
-4. **规范与清单**：读 `$BUNDLE/contracts/review-checklist.md`、`$BUNDLE/contracts/prototype-review-checklist.md`、`references/prototype-writing.md`、`references/prototype-page-types.md`、`references/prototype-mark-injection.md`，并按任务装 1–3 张 `references/guidelines/` 短卡。每个适用项给证据与结论。
+4. **规范与清单**：运行 `python $BUNDLE/scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage review --pass prototype` 获得 `review-protocol-core` + `review-protocol-fusion`；公共 `review-checklist.md` 与 `contracts/prototype-review-checklist.md`、`prototype-writing`、`page-types`、`mark-injection` 按文件读取。上游同步字段只写短引用名，格式以 `review-protocol` 的 `review-grading` 为准，不在本 Skill 重复定义。
 
 5. **Design 逐页对账**：从 Design 页面清单提取全部页面，与 `src/routes.js` 对照“存在 / 缺失 / 幻觉”；结合 DOM 锚点和页面源码核对字段、状态、主路径、权限、操作限制、异常反馈与高影响未授权行为。每页必须有明确结论或待决策标记。
 
@@ -46,7 +46,7 @@ python $BUNDLE/scripts/python/prototype-consistency-check.py --project-root .
 
 7. **证据表与最便宜修法**：每条 P0/P1 写位置、修改前、修改后、原因与证据；修法按“删 → 原生 → 复用 → 调值 → 加”排序。变更三态分开标：本次引入、回归、既有问题；只把本次改动造成的算回归。
 
-8. **写入 Review**：按公共契约写 `.workflow/reviews/prototype-review-N.md`，包含逐页结果、问题分级、证据与上游同步信息；输出后停止。
+8. **写入 Review**：按公共契约写 `.workflow/reviews/prototype-review-N.md`，包含逐页结果、问题分级、证据与上游同步信息；覆盖摘要记录核心状态路径与角色权限显隐的核对结果；输出后停止。
 
 ## 失败与不可宣布
 

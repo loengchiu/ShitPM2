@@ -33,7 +33,7 @@ def main() -> int:
 
     if prd["packs"]["prd-core"].get("sections") != ["prd-writing-spec"]:
         raise AssertionError("PRD 核心 pack 未收敛到页面写作规范")
-    if prd["packs"]["prd-writing-examples"].get("sections") != ["prd-writing-sample"]:
+    if prd["packs"]["prd-writing-examples"].get("example_sections") != {"page": ["prd-writing-sample"]}:
         raise AssertionError("模块写作未只装载一个真实页面写作样板")
     card_sections = prd["packs"]["prd-cards"].get("card_sections", {})
     if card_sections.get("scenes") != ["prd-verification-scenes"]:

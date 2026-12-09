@@ -29,10 +29,10 @@ PRD 不写"控件为下拉单选""按钮位于列表右上方"这类画面可见
 3. 按 `$BUNDLE/contracts/context-loading.manifest.json` 装载目标模块事实闭包和写作上下文：
 
 ~~~text
-python $BUNDLE/scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage prd --pass module [--card <scenes|data>] --module <模块名>
+python $BUNDLE/scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage prd --pass module [--example page] [--card <scenes|data>] --module <模块名>
 ~~~
 
-完成条件：命令成功返回，只包含目标模块事实闭包、页面写作规范、适用场景卡和真实样板；模块名与设计集清单登记名称一致。
+完成条件：命令成功返回，只包含目标模块事实闭包、页面写作规范与适用场景卡；首模块装载真实样板，后续模块默认不装载。模块名与设计集清单登记名称一致。
 
 ## 执行模式
 
@@ -72,10 +72,11 @@ python $BUNDLE/scripts/python/context-pack.py --bundle-root $BUNDLE --project-ro
 每次只处理一个业务模块。运行：
 
 ~~~text
-python $BUNDLE/scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage prd --pass module [--card <scenes|data>] --module <模块名>
+python $BUNDLE/scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage prd --pass module --example page [--card <scenes|data>] --module <首模块名>
+python $BUNDLE/scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage prd --pass module [--card <scenes|data>] --module <后续模块名>
 ~~~
 
-模块 pass 固定装载页面写作规范和一个真实样板；有数据计算时追加 `data` 卡，需要语义自检时追加 `scenes` 卡。不得一次读取整套 Design，不把无关模块内容带入上下文。
+首模块加 `--example page` 装载真实样板，后续模块默认不装载样板；有数据计算时追加 `data` 卡，需要语义自检时追加 `scenes` 卡。不得一次读取整套 Design，不把无关模块内容带入上下文。
 
 按 `references/prd-writing-rules.md` 写当前模块：
 

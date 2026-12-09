@@ -228,6 +228,135 @@ def check_consumers() -> None:
             fail(f"Review Skill 未引用专项 checklist: {path} -> {expected}")
 
 
+def _section(text: str, title: str) -> str:
+    match = re.search(rf"(?m)^##\s+{re.escape(title)}\s*$", text)
+    if not match:
+        return ""
+    start = match.end()
+    next_heading = re.search(r"(?m)^##\s+", text[start:])
+    return text[start:start + next_heading.start()] if next_heading else text[start:]
+
+
+def _numbered_item(section: str, number: int) -> str:
+    lines = section.splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if re.match(rf"^{number}\.\s+", line):
+            start = index
+            break
+    if start is None:
+        return ""
+    collected = [lines[start]]
+    for line in lines[start + 1:]:
+        if re.match(r"^\d+\.\s+", line):
+            break
+        collected.append(line)
+    return "\n".join(collected).strip()
+
+
+def _marker(text: str, marker: str) -> str:
+    pattern = re.compile(
+        rf"<!--\s*context:{re.escape(marker)}:start\s*-->(.*?)<!--\s*context:{re.escape(marker)}:end\s*-->",
+        re.S,
+    )
+    match = pattern.search(text)
+    return match.group(1) if match else ""
+
+
+def check_default_read_paths() -> None:
+    design = (ROOT / "skills/spm-design-review/SKILL.md").read_text(encoding="utf-8-sig")
+    design_step = _numbered_item(_section(design, "执行流程"), 3)
+    if "context-pack.py" not in design_step or "--stage review --pass design" not in design_step:
+        fail("spm-design-review 执行流程第 3 步未使用 context-pack 薄核心包")
+    old_design_files = (
+        "review-checklist.md", "design-review-checklist.md", "design-quality-rubric.md",
+        "design-business-closure.md", "design-writing.md", "verification-and-oracle.md",
+    )
+    if any(name in design_step for name in old_design_files):
+        fail("spm-design-review 执行流程第 3 步仍保留旧六文件整读清单")
+
+    prd = (ROOT / "skills/spm-prd-review/SKILL.md").read_text(encoding="utf-8-sig")
+    prd_step = _numbered_item(_section(prd, "执行流程"), 4)
+    if "context-pack.py" not in prd_step or "--stage review --pass prd" not in prd_step:
+        fail("spm-prd-review 执行流程第 4 步未使用 context-pack 薄核心包")
+    old_prd_files = (
+        "prd-review-checklist.md", "prd-writing-rules.md",
+        "prd-writing.profile.json", "data-definition-rules.md",
+    )
+    if any(name in prd_step for name in old_prd_files):
+        fail("spm-prd-review 执行流程第 4 步仍保留旧四文件整读清单")
+
+    fix = (ROOT / "skills/spm-fix/SKILL.md").read_text(encoding="utf-8-sig")
+    fix_sources = _section(fix, "输入事实源")
+    fix_item = _numbered_item(fix_sources, 4)
+    if "fix-core.md" not in fix_item or "--card propagation" not in fix_item:
+        fail("spm-fix 输入事实源第 4 项未改为 fix-core 薄常驻")
+    fix_step = _numbered_item(_section(fix, "执行流程"), 4)
+    if "context-pack.py" not in fix_step or "--stage fix --pass core" not in fix_step:
+        fail("spm-fix 执行流程第 4 步未使用 context-pack fix core")
+    if "fix-propagation-rules.md" in fix_step and "仅当" not in fix_step:
+        fail("spm-fix 执行流程第 4 步仍默认整读传播细则")
+
+
+def check_fix_and_review_rules() -> None:
+    fix_core = (ROOT / "references/fix-core.md").read_text(encoding="utf-8-sig")
+    signals = _marker(fix_core, "fix-core-signals")
+    sentence = "六项模型信号中任一项变化或无法判断时，禁止局部补丁，必须回到 `spm-design` 重建受影响对象与流程"
+    if sentence not in signals:
+        fail("fix-core-signals 缺少完整回建模判断句")
+    fix_lines = (ROOT / "skills/spm-fix/SKILL.md").read_text(encoding="utf-8-sig").splitlines()
+    if len(fix_lines) < 34 or "fix-core-signals" not in fix_lines[33] or "回到 `spm-design`" not in fix_lines[33]:
+        fail("spm-fix 第 34 行未直指 fix-core-signals 并保留回建模语义")
+    propagation = (ROOT / "contracts/fix-propagation-rules.md").read_text(encoding="utf-8-sig")
+    if sentence in propagation:
+        fail("fix-propagation-rules.md 复制了回建模判断整句")
+    if "fix-core-signals" not in propagation:
+        fail("fix-propagation-rules.md 缺少 fix-core-signals 指针")
+
+    protocol = (ROOT / "contracts/review-protocol.md").read_text(encoding="utf-8-sig")
+    blind = _marker(protocol, "review-protocol-blind-check")
+    for phrase in ("1 个抽 1 个、2 个抽 2 个", "1 个抽 1 个", "不适用（无加工字段）", "不适用（无核心操作）"):
+        if phrase not in blind:
+            fail(f"review-protocol-blind-check 缺少降级条款: {phrase}")
+    proto_review = (ROOT / "skills/spm-prototype-review/SKILL.md").read_text(encoding="utf-8-sig")
+    if "3+2" in proto_review or "5 条试写" in proto_review:
+        fail("spm-prototype-review 仍保留强制 3+2 盲抽或 5 条试写")
+    for phrase in ("核心状态路径", "角色权限显隐"):
+        if phrase not in proto_review:
+            fail(f"spm-prototype-review 缺少专项核对短语: {phrase}")
+
+
+def check_unique_grading_fields() -> None:
+    protocol = (ROOT / "contracts/review-protocol.md").read_text(encoding="utf-8-sig")
+    grading = _marker(protocol, "review-grading")
+    for field in ("needs_upstream_sync", "affected_objects"):
+        if field not in grading:
+            fail(f"review-grading 缺少字段定义: {field}")
+    if "为布尔值" not in grading or "为字符串数组" not in grading:
+        fail("review-grading 缺少字段类型定义")
+
+    scan_roots = [ROOT / "contracts", ROOT / "references", ROOT / "skills"]
+    for base in scan_roots:
+        for path in base.rglob("*.md"):
+            if path == ROOT / "contracts/review-protocol.md":
+                continue
+            text = path.read_text(encoding="utf-8-sig")
+            if "needs_upstream_sync" in text or "affected_objects" in text:
+                if "为布尔值" in text or "为字符串数组" in text:
+                    fail(f"上游同步字段类型在非权威文件重复定义: {path}")
+
+    checklist = (ROOT / "contracts/review-checklist.md").read_text(encoding="utf-8-sig").splitlines()
+    if len(checklist) < 21:
+        fail("review-checklist.md 缺少第 21 行反模式")
+        return
+    line21 = checklist[20]
+    if "禁止" not in line21 or "输出后停止，由 PM 手动触发" not in line21:
+        fail("review-checklist.md 第 21 行缺少禁止项与手动触发口径")
+    for positive in ("自动推进正确", "改为自动推进", "自动推进阶段是"):
+        if positive in line21:
+            fail(f"review-checklist.md 第 21 行出现正向自动推进表述: {positive}")
+
+
 def main() -> int:
     check_resource_paths()
     check_markdown_links()
@@ -239,6 +368,9 @@ def main() -> int:
     check_profile()
     check_runtime_quality_standard()
     check_consumers()
+    check_default_read_paths()
+    check_fix_and_review_rules()
+    check_unique_grading_fields()
     if FAILURES:
         print(f"资源完整性检查失败：{len(FAILURES)} 项")
         for item in FAILURES:

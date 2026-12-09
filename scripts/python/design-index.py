@@ -1413,6 +1413,166 @@ def _resolve_contract_module(name: str, module_entries: list[dict[str, Any]]) ->
     return None
 
 
+_FIELD_SECTION_TITLES = {
+    "字段", "字段表", "字段清单", "字段规格", "字段说明", "字段定义", "字段与列", "字段和列",
+}
+_FIELD_NAME_HEADERS = ("字段名", "字段名称", "字段", "名称")
+_GENERIC_FIELD_CANDIDATES = {"字段", "字段名", "字段名称", "名称", "说明", "字段清单"}
+
+
+def _is_field_section_title(title: str) -> bool:
+    normalized = _normalize_label(title)
+    if normalized in _FIELD_SECTION_TITLES:
+        return True
+    return normalized.endswith("字段表") or normalized.endswith("字段清单")
+
+
+def _field_section_ranges(
+    lines: list[str], headings: list[dict[str, Any]],
+) -> list[tuple[int, int]]:
+    ranges: list[tuple[int, int]] = []
+    for index, heading in enumerate(headings):
+        if not _is_field_section_title(heading["title"]):
+            continue
+        start = heading["line"] + 1
+        end = _heading_scope_end(headings, index, len(lines))
+        ranges.append((start, end))
+    return ranges
+
+
+def _table_blocks_in_range(
+    lines: list[str], start: int, end: int,
+) -> list[dict[str, Any]]:
+    tables: list[dict[str, Any]] = []
+    index = start
+    while index <= end:
+        raw = lines[index - 1].strip()
+        if not (raw.startswith("|") and raw.endswith("|")):
+            index += 1
+            continue
+        block_start = index
+        block: list[str] = [raw]
+        index += 1
+        while index <= end:
+            candidate = lines[index - 1].strip()
+            if not (candidate.startswith("|") and candidate.endswith("|")):
+                break
+            block.append(candidate)
+            index += 1
+        if len(block) < 2:
+            continue
+        headers = _split_table_row(block[0])
+        separator = _split_table_row(block[1])
+        if not headers or not _is_table_separator(separator) or len(separator) != len(headers):
+            continue
+        rows = [_split_table_row(item) for item in block[2:]]
+        tables.append({"line": block_start, "headers": headers, "rows": rows})
+    return tables
+
+
+def _looks_like_field_name(value: str) -> bool:
+    name = _normalize_label(value).strip()
+    if not name or name in _GENERIC_FIELD_CANDIDATES:
+        return False
+    if len(name) > 40:
+        return False
+    return not re.fullmatch(r"[-—:：|]+", name)
+
+
+def _module_field_evidence(
+    content: str, structured_fields: set[str],
+) -> tuple[str, set[str]]:
+    """返回模块字段证据状态：structured / compact_parsed / compact_unparsed / missing。
+
+    紧凑字段只用于跨模块契约比对，不进入公开索引的 pages/blocks/fields 结构；因此不会
+    改变设计文件指纹或页面实体。只有无法确定字段名时才降级为 compact_unparsed。
+    """
+    lines = content.splitlines()
+    headings = _split_heading_lines(content)
+    fields: set[str] = set(structured_fields)
+    parsed_compact = False
+    unparsed_evidence = False
+    saw_field_section = False
+
+    for start, end in _field_section_ranges(lines, headings):
+        saw_field_section = True
+        for table in _table_blocks_in_range(lines, start, end):
+            headers = table["headers"]
+            rows = table["rows"]
+            nonempty_rows = [cells for cells in rows if any(cell.strip() for cell in cells)]
+            if not nonempty_rows:
+                continue
+            column = next(
+                (i for i, header in enumerate(headers) if any(key in header for key in _FIELD_NAME_HEADERS)),
+                0 if headers else None,
+            )
+            if column is None or column >= len(headers):
+                unparsed_evidence = True
+                continue
+            for cells in nonempty_rows:
+                if column >= len(cells):
+                    unparsed_evidence = True
+                    continue
+                name = _normalize_label(cells[column])
+                if _looks_like_field_name(name):
+                    fields.add(name)
+                    parsed_compact = True
+                elif any(cell.strip() for cell in cells):
+                    unparsed_evidence = True
+
+        for raw_line in lines[start - 1:end]:
+            line = raw_line.strip()
+            if not line or line.startswith("|") or line.startswith("<!--"):
+                continue
+            bullet = re.match(r"^[-*+]\s+(.+)$", line)
+            if bullet:
+                item = bullet.group(1).strip()
+                match = re.match(
+                    r"^(?:\*\*)?([^：:|]{1,40}?)(?:\*\*)?\s*[:：]\s*(.+)$",
+                    item,
+                )
+                if match:
+                    name = _normalize_label(match.group(1))
+                    value = match.group(2).strip()
+                    if _looks_like_field_name(name) and value:
+                        fields.add(name)
+                        parsed_compact = True
+                    elif name in _GENERIC_FIELD_CANDIDATES:
+                        candidates = [
+                            token.strip()
+                            for token in re.split(r"[、,，/／]", value)
+                            if _looks_like_field_name(token)
+                        ]
+                        if candidates:
+                            unparsed_evidence = True
+                    continue
+                candidates = [
+                    token.strip()
+                    for token in re.split(r"[、,，/／]", item)
+                    if _looks_like_field_name(token)
+                ]
+                if candidates:
+                    unparsed_evidence = True
+                continue
+            if line.startswith("#"):
+                continue
+            candidates = [
+                token.strip()
+                for token in re.split(r"[、,，/／]", line)
+                if _looks_like_field_name(token)
+            ]
+            if candidates:
+                unparsed_evidence = True
+
+    if structured_fields:
+        return "structured", fields
+    if parsed_compact:
+        return "compact_parsed", fields
+    if saw_field_section and unparsed_evidence:
+        return "compact_unparsed", set()
+    return "missing", set()
+
+
 def _validate_contract_fields(project_root: Path, merged: dict[str, Any], files: list[Any]) -> None:
     """校验跨模块契约的「传递字段清单」在上下游模块字段中双侧同名。
 
@@ -1426,6 +1586,8 @@ def _validate_contract_fields(project_root: Path, merged: dict[str, Any], files:
     if not module_entries:
         return
     module_fields: dict[str, set[str]] = {}
+    module_evidence: dict[str, tuple[str, set[str]]] = {}
+    module_paths: dict[str, str] = {}
     path_to_key: dict[str, str] = {}
     for entry in module_entries:
         key = _module_key(entry)
@@ -1440,6 +1602,37 @@ def _validate_contract_fields(project_root: Path, merged: dict[str, Any], files:
         name = field.get("name")
         if key and isinstance(name, str) and name.strip():
             module_fields[key].add(name.strip())
+
+    for entry in module_entries:
+        key = _module_key(entry)
+        rel = entry.get("path")
+        if not key or not isinstance(rel, str):
+            continue
+        module_paths[key] = rel
+        try:
+            content = (project_root / DESIGN_ROOT / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            content = ""
+        status, fields = _module_field_evidence(content, module_fields.get(key, set()))
+        module_evidence[key] = (status, fields)
+    missing_reported: set[str] = set()
+
+    def require_module_fields(module_key: str) -> bool:
+        status, _ = module_evidence.get(module_key, ("missing", set()))
+        if status != "missing":
+            return True
+        if module_key not in missing_reported:
+            missing_reported.add(module_key)
+            merged["errors"].append({
+                "code": "module_fields_unparsed",
+                "message": (
+                    f"模块“{module_paths.get(module_key, module_key)}”没有任何可解析的字段表、"
+                    f"字段清单或字段段落；跨模块契约无法核对传递字段"
+                ),
+                "module": module_key,
+                "file": module_paths.get(module_key),
+            })
+        return False
 
     for entry in files:
         if not isinstance(entry, dict) or entry.get("type") != "contract":
@@ -1491,11 +1684,19 @@ def _validate_contract_fields(project_root: Path, merged: dict[str, Any], files:
                     })
                 if resolved_up is None or resolved_down is None:
                     continue
-                up_fields = module_fields.get(resolved_up, set())
-                down_fields = module_fields.get(resolved_down, set())
+                if not (require_module_fields(resolved_up) and require_module_fields(resolved_down)):
+                    continue
+                up_status, up_fields = module_evidence.get(resolved_up, ("missing", set()))
+                down_status, down_fields = module_evidence.get(resolved_down, ("missing", set()))
                 for field_name in field_names:
-                    missing_up = field_name not in up_fields
-                    missing_down = field_name not in down_fields
+                    missing_up = (
+                        up_status in {"structured", "compact_parsed"}
+                        and field_name not in up_fields
+                    )
+                    missing_down = (
+                        down_status in {"structured", "compact_parsed"}
+                        and field_name not in down_fields
+                    )
                     if not (missing_up or missing_down):
                         continue
                     missing_side = "两侧" if missing_up and missing_down else ("上游" if missing_up else "下游")
@@ -1857,6 +2058,46 @@ def _extraction_diagnostics(project_root: Path, data: dict[str, Any]) -> list[di
                 "message": f"契约“{rel}”仍是旧表头，缺少「传递字段清单」列，已跳过跨模块字段校验",
                 "contract_file": rel,
             })
+    module_entries = [e for e in typed if e.get("type") == "module"]
+    contract_has_field_list = False
+    for entry in contract_entries:
+        rel = entry.get("path")
+        if not isinstance(rel, str):
+            continue
+        path = (project_root / DESIGN_ROOT / rel).resolve()
+        if not path.is_file():
+            continue
+        try:
+            content = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if any(_header_has(table["headers"], "传递字段清单") for table in _iter_markdown_tables(content)):
+            contract_has_field_list = True
+            break
+    if module_entries and contract_has_field_list:
+        for entry in module_entries:
+            rel = entry.get("path")
+            key = _module_key(entry)
+            if not isinstance(rel, str) or not key:
+                continue
+            path = (project_root / DESIGN_ROOT / rel).resolve()
+            if not path.is_file():
+                continue
+            try:
+                content = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            status, _ = _module_field_evidence(content, set())
+            if status == "compact_unparsed":
+                diagnostics.append({
+                    "code": "contract_field_unverifiable",
+                    "message": (
+                        f"模块“{rel}”的字段证据是非空紧凑描述，但无法解析出字段名；"
+                        f"本轮跳过该模块的跨模块传递字段比对"
+                    ),
+                    "module": key,
+                    "file": rel,
+                })
     return diagnostics + _state_machine_diagnostics(data)
 
 

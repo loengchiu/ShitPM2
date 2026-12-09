@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -116,10 +117,10 @@ def check_design_card_rules(module) -> None:
     import subprocess
 
     commands = [
-        ('analysis', ['--stage', 'design', '--mode', 'simple', '--pass', 'analysis', '--dry-run'], 9551, None),
-        ('writing', ['--stage', 'design', '--mode', 'full', '--pass', 'writing', '--dry-run'], 30101, None),
-        ('permissions', ['--stage', 'design', '--mode', 'full', '--pass', 'writing', '--card', 'permissions', '--dry-run'], None, 31777),
-        ('fields', ['--stage', 'design', '--mode', 'full', '--pass', 'writing', '--card', 'fields', '--dry-run'], None, 31197),
+        ('analysis', ['--stage', 'design', '--mode', 'simple', '--pass', 'analysis', '--dry-run'], 9546, None),
+        ('writing', ['--stage', 'design', '--mode', 'full', '--pass', 'writing', '--dry-run'], None, 23600),
+        ('permissions', ['--stage', 'design', '--mode', 'full', '--pass', 'writing', '--card', 'permissions', '--dry-run'], None, 25300),
+        ('fields', ['--stage', 'design', '--mode', 'full', '--pass', 'writing', '--card', 'fields', '--dry-run'], None, 24700),
     ]
     characters: dict[str, int] = {}
     for name, args, expected, maximum in commands:
@@ -203,18 +204,33 @@ def check_selection(module) -> None:
             ('design', 'simple', 'analysis', [], []),
             ('design', 'full', 'writing', ['state', 'permissions'], []),
             ('prd', None, 'writing', [], []),
+            ('prd', None, 'module', [], []),
             ('prd', None, 'module', ['scenes'], []),
+            ('prd', None, 'module', [], ['page']),
             ('prototype', None, 'writing', ['layout', 'hierarchy'], []),
             ('prototype', None, 'review', ['polish-and-review'], []),
+            ('review', None, 'design', [], []),
+            ('review', None, 'prd', [], []),
+            ('review', None, 'prototype', [], []),
+            ('fix', None, 'core', [], []),
         ]
         for stage, mode, pass_name, cards, examples in cases:
             _, section_ids = module.resolve_selection(manifest, stage, mode, pass_name, [], cards, examples, None)
             if len(section_ids) != len(set(section_ids)):
                 fail(f'选择结果含重复章节: {stage}.{pass_name}')
             if stage == 'prd' and pass_name == 'module':
-                for required in ('prd-writing-spec', 'prd-writing-sample', 'prd-verification-scenes'):
-                    if required not in section_ids:
-                        fail(f'module pass 未装载页面写作规范、样板或 scenes 卡: {required}')
+                required = ['prd-writing-spec']
+                if 'scenes' in cards:
+                    required.append('prd-verification-scenes')
+                if 'page' in examples:
+                    required.append('prd-writing-sample')
+                for required_section in required:
+                    if required_section not in section_ids:
+                        fail(f'module pass 未装载必需章节: {required_section}')
+                if 'scenes' not in cards and 'prd-verification-scenes' in section_ids:
+                    fail('module pass 未指定 scenes 卡却装载了 prd-verification-scenes')
+                if 'page' not in examples and 'prd-writing-sample' in section_ids:
+                    fail('module pass 未指定 page 示例却装载了 prd-writing-sample')
                 for forbidden in (
                     'prd-template', 'prd-profile', 'prd-writing-versioning',
                     'prd-writing-glossary', 'prd-writing-structure', 'prd-card-data',
@@ -223,6 +239,12 @@ def check_selection(module) -> None:
                         fail(f'module pass 不应装载章节: {forbidden}')
                 if any(section.startswith('prd-example-') for section in section_ids):
                     fail('module pass 仍装载旧页面型示例')
+            if stage == 'review' and pass_name == 'prototype':
+                if set(section_ids) != {'review-protocol-core', 'review-protocol-fusion'}:
+                    fail(f'prototype review 只应装载 core 与 fusion，实际 {section_ids}')
+            if stage == 'fix' and pass_name == 'core':
+                if 'fix-propagation-detail' in section_ids:
+                    fail('fix 默认 core 不应装载传播全文')
             sections = module.build_sections(ROOT, manifest, stage, section_ids)
             if not sections:
                 fail(f'选择结果为空: {stage}.{pass_name}')
@@ -336,6 +358,82 @@ def check_selection(module) -> None:
             fail('项目根目录被错误允许作为上下文输出目录')
     except Exception as exc:
         fail(f'选择测试异常: {exc}')
+
+
+def _dry_run(stage: str, pass_name: str, *extra: str, project_root: Path | None = None) -> dict:
+    root = project_root or ROOT
+    completed = subprocess.run(
+        [
+            sys.executable, str(PACK_SCRIPT), '--bundle-root', str(ROOT),
+            '--project-root', str(root), '--stage', stage, '--pass', pass_name,
+            '--dry-run', *extra,
+        ],
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+    )
+    if completed.returncode != 0:
+        raise AssertionError(f'{stage}.{pass_name} dry-run 失败: {completed.stderr.strip()}')
+    return json.loads(completed.stdout)
+
+
+def check_review_fix_budgets() -> None:
+    budgets = [
+        ('review', 'design', [], 7500),
+        ('review', 'prd', [], 5500),
+        ('review', 'prototype', [], 1900),
+        ('review', 'design-authorities', [], 70500),
+        ('review', 'prd-authorities', [], 27200),
+        ('fix', 'core', [], 3000),
+        ('fix', 'core', ['--card', 'propagation'], 6500),
+    ]
+    for stage, pass_name, extra, maximum in budgets:
+        data = _dry_run(stage, pass_name, *extra)
+        characters = data.get('characters')
+        if not isinstance(characters, int) or characters > maximum:
+            fail(f'{stage}.{pass_name} 字符数必须不超过 {maximum}，实际 {characters}')
+
+    prototype = _dry_run('review', 'prototype')
+    if set(prototype.get('sections', [])) != {'review-protocol-core', 'review-protocol-fusion'}:
+        fail(f'review --pass prototype 只应含 core 与 fusion，实际 {prototype.get("sections")}')
+
+    design_authorities = _dry_run('review', 'design-authorities')
+    design_sections = set(design_authorities.get('sections', []))
+    if len([item for item in design_sections if item.startswith('design-review-authorities-')]) != 10:
+        fail(f'design-authorities 必须含 10 份核心规则，实际 {sorted(design_sections)}')
+    for forbidden in ('design-review-core', 'design-review-output', 'prd-review-core'):
+        if forbidden in design_sections:
+            fail(f'design-authorities 不应含默认 Review 核心章节: {forbidden}')
+
+    prd_authorities = _dry_run('review', 'prd-authorities')
+    prd_sections = set(prd_authorities.get('sections', []))
+    for forbidden in ('design-review-core', 'design-review-output', 'prd-review-core'):
+        if forbidden in prd_sections:
+            fail(f'prd-authorities 不应含默认 Review 核心章节: {forbidden}')
+
+    skill = (ROOT / 'skills/spm-prototype-review/SKILL.md').read_text(encoding='utf-8-sig')
+    total = len(skill) + int(prototype.get('characters') or 0)
+    if total > 5300:
+        fail(f'Prototype Review 总计必须不超过 5,300，实际 {total}')
+
+
+def check_three_module_prd_calls() -> None:
+    with tempfile.TemporaryDirectory(prefix='spm-prd-modules-') as temp:
+        root = Path(temp)
+        first = _dry_run('prd', 'module', '--example', 'page', project_root=root)
+        second = _dry_run('prd', 'module', project_root=root)
+        third = _dry_run('prd', 'module', project_root=root)
+    expected = [11077, 5477, 5477]
+    for index, (data, value) in enumerate(zip((first, second, third), expected), 1):
+        if data.get('characters') != value:
+            fail(f'第 {index} 个 PRD 模块字符数必须为 {value}，实际 {data.get("characters")}')
+    if 'prd-writing-sample' not in first.get('sections', []):
+        fail('首模块 --example page 未装载 prd-writing-sample')
+    for index, data in ((2, second), (3, third)):
+        if 'prd-writing-sample' in data.get('sections', []):
+            fail(f'第 {index} 个 PRD 模块不应装载 prd-writing-sample')
+        if 'prd-verification-scenes' in data.get('sections', []):
+            fail(f'第 {index} 个 PRD 模块默认不应装载 prd-verification-scenes')
 
 
 def load_module(path: Path, name: str):
@@ -576,6 +674,8 @@ def main() -> int:
         check_manifest(module)
         check_design_card_rules(module)
         check_selection(module)
+        check_review_fix_budgets()
+        check_three_module_prd_calls()
         check_design_fragment(module)
     check_runtime_script_behaviors()
     check_no_runtime_in_product()

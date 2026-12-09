@@ -76,7 +76,7 @@ python $BUNDLE/scripts/python/context-pack.py --bundle-root $BUNDLE --project-ro
 
 ~~~text
 python $BUNDLE/scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage design --mode full --pass challenge [--card <flow|state|page-module|fields|permissions|cross-system|data> ...]
-python $BUNDLE/scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage design --mode <simple|full> --pass writing [--card <flow|state|page-module|fields|permissions|cross-system|data> ...]
+python $BUNDLE/scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage design --mode <simple|full> --pass writing [--card <flow|state|page-module|fields|permissions|cross-system|data|exception-cost|writing-economy|writing-errors> ...]
 ~~~
 
 专项规则较多时，可用 `--applicability-json <path>` 代替重复的 `--card`。只选择当前 Design 实际适用的页面、流程、状态、字段、权限和跨系统规则。
@@ -96,36 +96,13 @@ python $BUNDLE/scripts/python/context-pack.py --bundle-root $BUNDLE --project-ro
 
 ## 4. 执行主图
 
-编排器必须保证 Align 是首个必经责任；材料索引是 Align 的输入，不作为 Align 之后的独立产品阶段。
+Align 必经；材料索引是输入；见 `$BUNDLE/references/design-analysis-protocol.md`。
 
-简单模式：
+简单模式：`Align → simple-design → 写作自检 → design-set check`。simple-design 一次动作承担单一主流程的最小 A/B/C 责任，不展开无关模型。
 
-~~~text
-Align → simple-design → 写作自检 → design-set check
-~~~
+完整模式：`Align → A → B → C → design-editor → 写作自检 → design-set check`。A 理解边界，B 建模业务运行，C 承接页面、字段、操作、权限和验收；不生成独立中间资产。
 
-simple-design 先按 `$BUNDLE/references/design-business-closure.md` 2.1 判断对象必要性，再在一次写作动作内完成单一主流程范围内的产品事实承接：目标、范围、用户、场景、最小业务闭环、页面、字段、操作、规则、反馈、异常结果和验收，不展开无关复杂模型（如状态机、权限矩阵、跨系统补偿或完整对象模型），并进行一次内部回读修正。
-
-完成判据：范围内下游产品事实逐项完整；目标-场景-流程-页面-操作-字段-规则-异常-验收链路闭环；适用的页面、字段、操作事实可定位、可回读；不适用的复杂模型未机械填充；多文件 Design 完整可读。
-
-完整模式：
-
-~~~text
-Align → A → B → C → design-editor → 写作自检 → design-set check
-~~~
-
-完整模式按当前需求适用性承担 A/B/C 三类分析责任，不要求生成独立的 A/B/C 中间资产，不恢复细粒度任务图或固定检查器；不适用的子项简短排除，不生成空章节：
-
-- A：理解问题、目标、角色和边界。
-  完成条件：目标、角色、场景、范围内外和系统边界均有来源或未决状态；不适用维度简短排除；冲突和高影响未知已显式记录。
-- B：理解业务如何运行。先按 `$BUNDLE/references/design-business-closure.md` 2.1 判断对象必要性，并为每个核心业务结果写一个具体例子核对模型；完整模式命中 §5.2 复杂规则时，在写页面前按 `$BUNDLE/references/design-analysis-protocol.md` §4.2 向用户展示一次模型草图，用户只指出问题，由 AI 改写并复述，理解一致后再展开状态、规则和页面。
-  完成条件：每个独立对象、动作和状态都满足独立条件，汇总和报表写为已有记录的聚合；每条适用业务链均能从触发走到结果或恢复；适用的对象、状态、规则、权限和异常互相一致；普通单步流程不被迫展开复杂状态机；不能安全决定的高影响事实未被补写。
-- C：确认产品如何承接。
-  完成条件：B 中每项需由产品承接的事实都有页面、字段、操作、权限、反馈或验收落点；复杂页面和多角色流程使用详细表达，简单部分不被迫套宽表；C 未创造 A/B 中不存在的高影响规则。
-- design-editor：完整整合 Align、详细材料事实和 A/B/C 分析结论，不做摘要替代，并在结束前执行一次内部自检和修正。
-  完成条件：A/B/C 的适用结论全部进入拥有该事实的正式 Design 文件或未决事项；同一事实没有重复归属、冲突表达或概括性丢失；不生成独立 A/B/C JSON。
-
-完成判据：A/B/C 分析责任按适用性充分承担，重要结论全部进入正式 Design 正文或未决事项；范围内影响 PRD 和 Prototype 的事实逐项完整；表达格式与业务复杂度适配；高影响未决事项已标明影响范围并局部阻塞。
+完成判据：关键结论入 Design，范围事实完整，A/B/C 不冲突，未决有范围。
 
 ## 5. 产品事实与下游影响判断
 
@@ -155,7 +132,7 @@ Align → A → B → C → design-editor → 写作自检 → design-set check
 
 普通单步查询、简单只读展示和不改变业务结果的普通交互，不因页面数量或步骤数量被迫展开复杂异常、补偿、权限矩阵或状态机模型；不适用项简短声明，不填充空章节或大量“无/不适用”。
 
-异常样例和临时脚本按条件引入，触发条件、豁免范围和证据边界见 `$BUNDLE/references/data-definition-rules.md` 2.6；本节只引用，不复述判据。
+异常样例按条件引入，触发条件、豁免范围和证据边界见 `$BUNDLE/references/data-definition-rules.md` 2.6；本节只引用，不复述判据。
 
 命中复杂规则时，按 `$BUNDLE/references/verification-and-oracle.md` 判定规则类型（计算、状态、权限、事件、映射、生命周期），并在 Design 写作同一次动作内生成或更新 `output/verification/<业务闭环或模块名>.md`。验证包是 Design 的正式交付物，不新增独立阶段、不新增 Skill、不新增脚本。规则类型划分、`expected_source` 取值和独立性等级以该 reference 为唯一权威，本文件不复制。
 
@@ -183,11 +160,9 @@ PRD 和 Prototype 只能承接 Design 正文中的已确认事实，不得自行
 
 ### 5.5 可推断值与高影响边界
 
-模型可以补充不改变以下内容的低影响表达细节：业务结果、责任、权限、数据范围、状态和验收（如默认值、排序、分页、校验与空态提示文案、标签颜色、低影响交互措辞）。每条推断值写明取值和一句话场景依据。
-**页面名、区块名、按钮文案、字段名和状态名不属于推断值**，按 `$BUNDLE/references/design-writing.md` 命名规范确定：材料已有名称逐字沿用，名称中不放判定规则、实现形态、方案代号、适用条件或括号补充，同一对象/动作/状态全库同名。
-会改变上述内容的事实，必须来自用户或材料、由已确认事实明确推导，或者进入未决事项。不能仅因为“看起来合理”就写入 Design。
+低影响推断只按 `$BUNDLE/references/data-definition-rules.md` §5.1 的 6 类白名单处理，每条写取值和一句话依据；页面名、区块名、按钮文案、字段名和状态名不按推断值处理。白名单外高影响事实必须来自用户或材料、明确推导或进入未决，不按合理性补写。
 
-完成条件：每个推断值都有业务场景和依据；每个高影响未知都进入拥有该事实的正式 Design 文件及设计集清单 decisions，未被推断值机制静默拍板。
+完成条件：每个推断值有依据；每个高影响未知进入持有该事实的正式 Design 文件及设计集清单 decisions。
 
 ## 6. 输出与写作要求
 
@@ -236,7 +211,7 @@ python $BUNDLE/scripts/python/design-set.py recover --project-root .
 
 完成条件：首次生成通过 `check`；局部修改通过对应事务提交且不存在活动事务；失败时已恢复到旧完整集合或完成可校验的新集合。
 
-4. 按产品经理理解顺序组织最终 Design，不按 A/B/C 或任务目录粘贴；页面、字段、操作和多文件事实归属按 `$BUNDLE/references/design-writing.md`、`design-methodology.md`、`design-fact-format.md` 执行。
+4. 最终 Design 按理解顺序组织，不粘贴 A/B/C 目录；事实格式见 `$BUNDLE/references/design-writing.md`、`design-methodology.md`、`design-fact-format.md`。
 产品事实逐项完整，表达格式按复杂度适配：简单页面使用紧凑清单、短表或自然语言；复杂页面和多角色流程使用详细字段表、操作表和状态机表。不得用“基本字段”“相关信息”“支持查询等”代替具体事实。
 
 完成条件：每个独立对象有对象卡；页面清单和区块写所属对象；每个实际页面正式展开；字段和操作等产品事实逐项完整且格式适配复杂度；页面身份、区块、状态和已确认展示行为可定位；详细事实未被概括词替代。
@@ -249,9 +224,13 @@ python $BUNDLE/scripts/python/design-set.py recover --project-root .
 
 ## 7. 写作动作内自检
 
-simple-design 和 design-editor 各自只执行一次内部自检，不拆成独立任务、不生成检查 JSON、报告或回执。按 `$BUNDLE/references/design-writing.md` 的写作前后检查清单逐项回读，**按 `$BUNDLE/references/design-business-closure.md` 2.1 回读每个对象、动作、状态和页面是否有独立依据，检查对象卡、页面清单和区块的对象归属，并按 3.6 的核心闭环最小回读集逐个核心闭环回读（统称对象先拆细分类型，同类页面对属性集做差集）**；结合 §5.4 横切能力四状态判断与 §5.5 推断值边界；重要数据结果按 `$BUNDLE/references/data-definition-rules.md` 四档责任和加工字段三项必答逐项回读，确认规则拥有者，禁止以“系统统计/计算”替代口径定义；权限按 `$BUNDLE/references/design-writing.md`「权限三项必答」回读行级可见范围、动作执行守卫和变动兜底；完整模式有状态流转对象逐项满足 `$BUNDLE/references/design-state-format.md` 的 8+7 格式与闭环要求，简单模式和仅枚举对象按紧凑表达回读；命中复杂规则时按 `$BUNDLE/references/design-writing.md` 探测测试级歧义。存在验证包时逐条回读其规则 ID、预期来源和独立性等级。发现 `red` 直接修正对应 Design 文件；不能决定的高影响事项写为 `decision`，保留在该文件未决事项并写清可选答案和各自后果。
+写作动作各执行一次内部自检。按 `$BUNDLE/references/design-writing.md` 写作前后清单回读；按业务闭环最小回读集检查对象、页面、状态、权限、口径和验证包。发现问题即修正，高影响未知写为 `decision`。
 
-完成条件：写作清单中的每个适用项都有正文落点或明确未决；每个事实能回指来源，模型推测、无来源或跨来源推导的内容已写明来源类型或列入待确认；修改后的文件已重新回读；命中复杂规则的业务闭环已生成或更新验证包，且不存在仅有 `ai_inference` 预期来源却未被标记为候选的条目；`design-set.py check` 结构检查通过；事实完整且没有未暴露的高影响问题。满足后才能告诉用户 Design 已完成。高影响未决事项保持 pending 状态并说明影响，不要求用户确认 Design 或确认哈希。Review 是按需的第二意见，不是首次生成前置。
+~~~text
+python $BUNDLE/scripts/python/design-set.py check --project-root .
+~~~
+
+完成条件：适用项有落点或未决，事实可回指，改后已回读，结构检查通过。
 
 ## 8. 禁止事项
 

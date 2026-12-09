@@ -24,21 +24,21 @@ description: "同步修复：将变更影响沿事实链传播至唯一事实源
 1. 用户原始修改指令（必须明确改什么和改成什么）。
 2. .workflow/status.json（如存在）。
 3. 当前阶段人读产物。
-4. $BUNDLE/contracts/fix-propagation-rules.md（唯一传播规则来源）。
+4. `$BUNDLE/references/fix-core.md`（默认薄常驻；完整传播细则仅在 `--card propagation` 时读取 `$BUNDLE/contracts/fix-propagation-rules.md`）。
 5. 设计地图与设计集清单：定位唯一事实归属和受影响下游。
 6. 实际受影响分支所需的上游/下游 references、templates、contracts 和确定性检查脚本；不读取无关阶段资源。
 7. 当前任务的 `output/align/align.md` 和 `.workflow/runtime/align/align-notes.json`：命中模型纠正回写时必读；Align 不存在时先按 `spm-align` 建立最小产物。
 
 ## 执行流程
 
-1. 读取并解析用户修改指令；必须明确改什么和改成什么，缺一项就停止追问。用户给出业务原则或例子（如“审核到账就是确认收入”）时，按原则推导改成什么，不因没有逐句指令而停止。修改涉及业务模型、同一主题再次被纠正，或用户指出幻觉、过度设计、理解错误时，按 `$BUNDLE/contracts/fix-propagation-rules.md` 第三节第 16 条先做六项分诊；任一项模型信号变化或无法判断时，先读取现有 `output/align/align.md` 与 `.workflow/runtime/align/align-notes.json`（不存在时按 `spm-align` 建立最小产物），再按 `$BUNDLE/skills/spm-align/SKILL.md` 第 5 步写回纠正记录并更新受影响事实，然后回 `$BUNDLE/skills/spm-design/SKILL.md` 重建受影响对象；六项都不变才在本流程局部修复。用户给出的清单、具体数值和明确说明代表实际数据的例子是权威来源，修改后逐项对照；仅用于解释模型的示例按“示例与模型说明”保留，不据示例补正式数据。
+1. 读取并解析用户修改指令；必须明确改什么和改成什么，缺一项就停止追问。用户给出业务原则或例子（如“审核到账就是确认收入”）时，按原则推导改成什么，不因没有逐句指令而停止。修改涉及业务模型、同一主题再次被纠正，或用户指出幻觉、过度设计、理解错误时，先按 `fix-core-signals` 做六项分诊；六项模型信号中任一项变化或无法判断时，禁止局部补丁，必须回到 `spm-design` 重建受影响对象与流程；回建模前读取现有 `output/align/align.md` 与 `.workflow/runtime/align/align-notes.json`（不存在时按 `spm-align` 建立最小产物），按 `$BUNDLE/skills/spm-align/SKILL.md` 第 5 步写回纠正记录。六项均不变才做局部修复。用户给出的清单、具体数值和明确说明代表实际数据的例子是权威来源，修改后逐项对照；仅用于解释模型的示例按“示例与模型说明”保留，不据示例补正式数据。
 2. 判断修改对象属于目标/范围/建设方式、模块/页面/字段/规则/流程/状态/权限、跨系统/异常，还是表现层/措辞/格式。
 3. 读取设计地图与设计集清单，从问题位置定位唯一事实归属文件（系统级基线/跨模块契约/模块设计）。
-4. 读取 $BUNDLE/contracts/fix-propagation-rules.md，判定受影响的最深阶段和实际存在的下游分支。
-5. 修改对象是 Design 语义变化时，先按 `$BUNDLE/contracts/fix-propagation-rules.md` 第四节步骤 0 做**影响面枚举**：把每个问题改写为业务约束；先做约束类别差集（确认是否有整类约束从未进入核对面）；再建立"业务约束 × 承载面 × 对象（含细分类型）"三维影响表；检查整页、整列属性或整组字段是否缺失；搜索字面变体、统称下的细分类型、同类型对象和兄弟页面，但只修改确认受影响的位置。定义以 `$BUNDLE/references/design-business-closure.md` 为唯一权威来源。
+4. 默认运行 `python $BUNDLE/scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage fix --pass core` 只读取生成的 `fix-core` 包，按 `fix-core-scope` 判定三类同步范围和受影响的最深阶段；仅当 Design 语义变化或无法判断归属/模型信号时才加 `--card propagation`，不默认整读传播细则；字符门禁核对另用 `--dry-run`。
+5. 仅当已加 `--card propagation` 时，按 `$BUNDLE/contracts/fix-propagation-rules.md` 第四节步骤 0 做**影响面枚举**：把每个问题改写为业务约束；先做约束类别差集（确认是否有整类约束从未进入核对面）；再建立"业务约束 × 承载面 × 对象（含细分类型）"三维影响表；检查整页、整列属性或整组字段是否缺失；搜索字面变体、统称下的细分类型、同类型对象和兄弟页面，但只修改确认受影响的位置。定义以 `$BUNDLE/references/design-business-closure.md` 为唯一权威来源；默认分支不展开该表。
 6. 修改 Design 时按事务写入：单文件用 design-set.py stage-single/commit-single，多文件用 begin/commit；检查失败或中断用 recover。纯组织变化只更新 ID/路径/指纹和依据，下游保持 current。**修改后逐位置回读，并检查新句与既有规则的冲突。**
 7. 计算受影响下游：用 design-set.py check-inputs --artifact prd|prototype 检查当前依据；返回 incomplete（provenance_missing）时说明下游产物存在但无依据记录，先补 record-inputs 再继续；用户明确修改事实时连续同步所有实际存在且受影响的 PRD / Prototype 模块，无确认停顿。规则语义变化时同步 `output/verification/` 中受影响的验证包：更新或标记 `stale` 对应条目，并同步受影响模块公共规则与页面节验收场景。
-8. 仅对实际存在且受影响的分支运行针对性检查：PRD 使用 `prd-consistency-check.py --project-root . --module <模块名>`；Prototype 使用全量 `prototype-consistency-check.py --project-root .`。Prototype 的模块级判断由语义审查结合全量结果和对应 Design 模块完成。体验指南变化时同步 `output/prototype/tokens.css` 与受影响页面，不改 PRD。PRD 不存在时不伪造 PRD 检查，Prototype-only 项目仍需走合法原型检查路径。
+8. 按 `fix-core-checks` 检查映射执行，不在此复述；对实际存在且受影响的分支运行针对性检查。Prototype 的模块级判断由语义审查结合全量结果和对应 Design 模块完成。体验指南变化时同步 `output/prototype/tokens.css` 与受影响页面，不改 PRD。PRD 不存在时不伪造 PRD 检查，Prototype-only 项目仍需走合法原型检查路径。
 9. 针对性检查通过后更新下游依据：record-inputs 更新 design_inputs 指纹，status 置 current、check_status 置 passed、清空 affected_by；检查失败时保留 affected 或 incomplete，不得伪装通过。
 
 完成判据：修改对象与影响范围已判定；唯一事实归属已定位；Design 修改已按事务提交；所有实际存在且受影响的下游已同步；规则语义变化时验证包已更新或已标记 `stale`；针对性检查已运行；下游依据与结果一致。
@@ -60,6 +60,7 @@ Fix 完成后输出：
 - 修改对象及影响范围。
 - 实际同步的下游模块（PRD / Prototype / 验证包，如适用）。
 - 实际运行的检查及结果。
+- 按 `fix-core-ledger` 输出逐号核销表，每个缺陷号写明级别、处置方式、修改位置和闭合说明。
 - 建议进入哪个 Review、检查哪些对象；不自动执行 Review。
 - **宣称与实际对照**：逐问题列出"宣称修改位置 ↔ 修改后正文实际内容"，供后续 Review 核对；不得用"已修改"概括。
 

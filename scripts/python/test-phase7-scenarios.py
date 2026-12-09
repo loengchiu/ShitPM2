@@ -499,7 +499,8 @@ def run_scenario_f() -> dict:
     rubric_text = (ROOT / "references/design-quality-rubric.md").read_text(encoding="utf-8")
     assert "取消独立 Review 强制输出 L0–L3 评分" in rubric_text
     assert "P0/P1/P2" in rubric_text
-    results.append({"case": "F7: 输出契约使用 P0/P1/P2 与三档结论，无强制 L0-L3 评分", "status": "PASS", "evidence": "文档措辞断言：rubric 与 checklist 统一三档判定（不证明模型行为）"})
+    assert "三档结论" not in rubric_text
+    results.append({"case": "F7: 输出契约为缺陷表与覆盖摘要，无三档结论，无强制 L0-L3 评分", "status": "PASS", "evidence": "文档措辞断言：rubric 保留 P0/P1/P2 与取消强制 L0-L3 评分，统一缺陷表/覆盖摘要（不证明模型行为）"})
 
     return {
         "name": "必做场景 F：Design Review 回归",

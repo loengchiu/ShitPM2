@@ -32,8 +32,7 @@
           "design-cards"
         ],
         "writing": [
-          "design-core",
-          "design-mode",
+          "design-writing-core",
           "design-cards",
           "design-writing",
           "design-output"
@@ -50,6 +49,22 @@
             "design-fact-contract",
             "design-business-closure"
           ]
+        },
+        "design-writing-core": {
+          "purpose": "写作阶段常驻薄核心：业务闭环、分析边界和当前模式责任",
+          "sections": [
+            "design-business-closure",
+            "design-analysis-boundary"
+          ],
+          "mode_sections": {
+            "simple": [
+              "design-mode-simple"
+            ],
+            "full": [
+              "design-mode-full",
+              "design-card-cross-layer"
+            ]
+          }
         },
         "design-mode": {
           "purpose": "当前模式的分析责任。必须通过 --mode 选择 simple 或 full",
@@ -91,13 +106,21 @@
             ],
             "data": [
               "design-card-data"
+            ],
+            "exception-cost": [
+              "design-card-exception-cost"
+            ],
+            "writing-economy": [
+              "design-card-writing-economy"
+            ],
+            "writing-errors": [
+              "design-writing-common-errors"
             ]
           }
         },
         "design-writing": {
           "purpose": "Design 成品组织和表达规则",
           "sections": [
-            "design-writing-common-errors",
             "design-writing-structure",
             "design-writing-inference",
             "design-writing-permissions-rules",
@@ -210,6 +233,124 @@
         }
       }
     },
+    "review": {
+      "passes": {
+        "design": [
+          "review-protocol",
+          "design-review"
+        ],
+        "prd": [
+          "review-protocol",
+          "prd-review"
+        ],
+        "prototype": [
+          "review-protocol-basic"
+        ],
+        "design-authorities": [
+          "review-protocol",
+          "design-review-authorities"
+        ],
+        "prd-authorities": [
+          "review-protocol",
+          "prd-review-authorities"
+        ]
+      },
+      "packs": {
+        "review-protocol": {
+          "purpose": "全部 Review 共用的执行协议：零通过、两轮熔断、3+2 盲抽和分级字段",
+          "sections": [
+            "review-protocol-core",
+            "review-protocol-fusion",
+            "review-protocol-blind-check",
+            "review-grading"
+          ]
+        },
+        "review-protocol-basic": {
+          "purpose": "Prototype Review 专用薄协议：只装核心与两轮熔断",
+          "sections": [
+            "review-protocol-core",
+            "review-protocol-fusion"
+          ]
+        },
+        "design-review": {
+          "purpose": "Design 默认局部审查：10 条短问句与输出要求，一次只加一张专项卡",
+          "sections": [
+            "design-review-core",
+            "design-review-output"
+          ],
+          "card_sections": {
+            "design-items": [
+              "design-review-items"
+            ],
+            "design-cross-cutting": [
+              "design-review-cross-cutting"
+            ]
+          }
+        },
+        "prd-review": {
+          "purpose": "PRD 默认局部审查：8 条短问句，一次只加一张专项卡",
+          "sections": [
+            "prd-review-core"
+          ],
+          "card_sections": {
+            "prd-readers": [
+              "prd-review-readers"
+            ],
+            "prd-content": [
+              "prd-review-content"
+            ]
+          }
+        },
+        "design-review-authorities": {
+          "purpose": "Design 完整规则权威包：10 份核心规则文件整文件装载",
+          "sections": [
+            "design-review-authorities-review-checklist",
+            "design-review-authorities-design-checklist",
+            "design-review-authorities-business-closure",
+            "design-review-authorities-writing",
+            "design-review-authorities-rubric",
+            "design-review-authorities-state",
+            "design-review-authorities-flow",
+            "design-review-authorities-verification",
+            "design-review-authorities-data",
+            "design-review-authorities-analysis"
+          ]
+        },
+        "prd-review-authorities": {
+          "purpose": "PRD 完整规则权威包：固定五项核心规则文件整文件装载",
+          "sections": [
+            "prd-review-authorities-review-checklist",
+            "prd-review-authorities-prd-checklist",
+            "prd-review-authorities-writing-rules",
+            "prd-review-authorities-profile",
+            "prd-review-authorities-data"
+          ]
+        }
+      }
+    },
+    "fix": {
+      "passes": {
+        "core": [
+          "fix-core"
+        ]
+      },
+      "packs": {
+        "fix-core": {
+          "purpose": "Fix 默认薄常驻：六项模型信号、三类同步范围、检查映射和逐号核销；传播全文按需装载",
+          "sections": [
+            "fix-core-signals",
+            "fix-core-scope",
+            "fix-core-checks",
+            "fix-core-ledger"
+          ],
+          "card_sections": {
+            "propagation": [
+              "fix-propagation-detail"
+            ]
+          }
+        }
+      }
+    },
     "prd": {
       "passes": {
         "writing": [
@@ -250,9 +391,11 @@
         },
         "prd-writing-examples": {
           "purpose": "一个真实页面写作样板：只说明组织方式和表达颗粒度，不提供其他项目事实",
-          "sections": [
-            "prd-writing-sample"
-          ]
+          "example_sections": {
+            "page": [
+              "prd-writing-sample"
+            ]
+          }
         },
         "prd-writing-glossary": {
           "purpose": "PRD 术语定义格式",
@@ -283,7 +426,9 @@
     "design-mode-simple": {
       "stage": "design",
       "source": "references/design-analysis-protocol.md",
-      "selector": "marker"
+      "selector": "marker",
+      "shared": true,
+      "reuse_note": "简单模式责任同时服务分析主流程和设计写作核心包，装载结果按章节 ID 去重。"
     },
     "design-mode-full": {
       "stage": "design",
@@ -302,7 +447,9 @@
     "design-analysis-boundary": {
       "stage": "design",
       "source": "references/design-analysis-protocol.md",
-      "selector": "marker"
+      "selector": "marker",
+      "shared": true,
+      "reuse_note": "分析边界同时是 Design 分析核心和写作核心的常驻规则，装载结果按章节 ID 去重。"
     },
     "design-card-page-module": {
       "stage": "design",
@@ -322,6 +469,16 @@
     "design-writing-common-errors": {
       "stage": "design",
       "source": "references/design-writing.md",
+      "selector": "marker"
+    },
+    "design-card-exception-cost": {
+      "stage": "design",
+      "source": "references/design-analysis-protocol.md",
+      "selector": "marker"
+    },
+    "design-card-writing-economy": {
+      "stage": "design",
+      "source": "references/design-writing-economy.md",
       "selector": "marker"
     },
     "design-writing-structure": {
@@ -401,6 +558,165 @@
       "source": "references/design-writing.md",
       "selector": "marker"
     },
+    "review-protocol-core": {
+      "stage": "review",
+      "source": "contracts/review-protocol.md",
+      "selector": "marker",
+      "shared": true,
+      "reuse_note": "全部 Review 和 Prototype 薄协议共用同一份零通过规则，装载结果按章节 ID 去重。"
+    },
+    "review-protocol-fusion": {
+      "stage": "review",
+      "source": "contracts/review-protocol.md",
+      "selector": "marker",
+      "shared": true,
+      "reuse_note": "全部 Review 和 Prototype 薄协议共用同一份两轮熔断规则，装载结果按章节 ID 去重。"
+    },
+    "review-protocol-blind-check": {
+      "stage": "review",
+      "source": "contracts/review-protocol.md",
+      "selector": "marker"
+    },
+    "review-grading": {
+      "stage": "review",
+      "source": "contracts/review-protocol.md",
+      "selector": "marker"
+    },
+    "design-review-core": {
+      "stage": "review",
+      "source": "contracts/design-review-checklist.md",
+      "selector": "marker"
+    },
+    "design-review-items": {
+      "stage": "review",
+      "source": "contracts/design-review-checklist.md",
+      "selector": "marker"
+    },
+    "design-review-cross-cutting": {
+      "stage": "review",
+      "source": "contracts/design-review-checklist.md",
+      "selector": "marker"
+    },
+    "design-review-output": {
+      "stage": "review",
+      "source": "contracts/design-review-checklist.md",
+      "selector": "marker"
+    },
+    "prd-review-core": {
+      "stage": "review",
+      "source": "contracts/prd-review-checklist.md",
+      "selector": "marker"
+    },
+    "prd-review-readers": {
+      "stage": "review",
+      "source": "contracts/prd-review-checklist.md",
+      "selector": "marker"
+    },
+    "prd-review-content": {
+      "stage": "review",
+      "source": "contracts/prd-review-checklist.md",
+      "selector": "marker"
+    },
+    "design-review-authorities-review-checklist": {
+      "stage": "review",
+      "source": "contracts/review-checklist.md",
+      "selector": "whole"
+    },
+    "design-review-authorities-design-checklist": {
+      "stage": "review",
+      "source": "contracts/design-review-checklist.md",
+      "selector": "whole"
+    },
+    "design-review-authorities-business-closure": {
+      "stage": "review",
+      "source": "references/design-business-closure.md",
+      "selector": "whole"
+    },
+    "design-review-authorities-writing": {
+      "stage": "review",
+      "source": "references/design-writing.md",
+      "selector": "whole"
+    },
+    "design-review-authorities-rubric": {
+      "stage": "review",
+      "source": "references/design-quality-rubric.md",
+      "selector": "whole"
+    },
+    "design-review-authorities-state": {
+      "stage": "review",
+      "source": "references/design-state-format.md",
+      "selector": "whole"
+    },
+    "design-review-authorities-flow": {
+      "stage": "review",
+      "source": "references/design-flow-format.md",
+      "selector": "whole"
+    },
+    "design-review-authorities-verification": {
+      "stage": "review",
+      "source": "references/verification-and-oracle.md",
+      "selector": "whole"
+    },
+    "design-review-authorities-data": {
+      "stage": "review",
+      "source": "references/data-definition-rules.md",
+      "selector": "whole"
+    },
+    "design-review-authorities-analysis": {
+      "stage": "review",
+      "source": "references/design-analysis-protocol.md",
+      "selector": "whole"
+    },
+    "prd-review-authorities-review-checklist": {
+      "stage": "review",
+      "source": "contracts/review-checklist.md",
+      "selector": "whole"
+    },
+    "prd-review-authorities-prd-checklist": {
+      "stage": "review",
+      "source": "contracts/prd-review-checklist.md",
+      "selector": "whole"
+    },
+    "prd-review-authorities-writing-rules": {
+      "stage": "review",
+      "source": "references/prd-writing-rules.md",
+      "selector": "whole"
+    },
+    "prd-review-authorities-profile": {
+      "stage": "review",
+      "source": "contracts/prd-writing.profile.json",
+      "selector": "whole"
+    },
+    "prd-review-authorities-data": {
+      "stage": "review",
+      "source": "references/data-definition-rules.md",
+      "selector": "whole"
+    },
+    "fix-core-signals": {
+      "stage": "fix",
+      "source": "references/fix-core.md",
+      "selector": "marker"
+    },
+    "fix-core-scope": {
+      "stage": "fix",
+      "source": "references/fix-core.md",
+      "selector": "marker"
+    },
+    "fix-core-checks": {
+      "stage": "fix",
+      "source": "references/fix-core.md",
+      "selector": "marker"
+    },
+    "fix-core-ledger": {
+      "stage": "fix",
+      "source": "references/fix-core.md",
+      "selector": "marker"
+    },
+    "fix-propagation-detail": {
+      "stage": "fix",
+      "source": "contracts/fix-propagation-rules.md",
+      "selector": "marker"
+    },
     "prd-writing-glossary": {
       "stage": "prd",
       "source": "references/prd-glossary-format.md",
@@ -429,7 +745,9 @@
     "design-business-closure": {
       "stage": "design",
       "source": "references/design-business-closure.md",
-      "selector": "marker"
+      "selector": "marker",
+      "shared": true,
+      "reuse_note": "业务闭环同时是 Design 分析核心和写作核心的常驻规则，装载结果按章节 ID 去重。"
     },
     "align-writing-core": {
       "stage": "align",

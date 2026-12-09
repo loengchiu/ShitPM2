@@ -72,7 +72,7 @@ input[data-field], select[data-field], textarea[data-field],
 
 字段约束：
 
-- `# 页面名` 与路由 `title`、页面根节点 `[data-page]` 逐字一致。
+- `# 页面名` 与路由 `title`、页面根节点 `[data-page]` 逐字一致。正常页面由 `src/app.js` 从 `route.title` 写入 `[data-page]`；只读校验器核对 `routes.js` 标题与写入机制，页面根节点值由运行时保证。
 - `## 编号 控件名 锚点 [区块或弹窗名]`：编号全局唯一；控件名与 `data-field`、`data-operation` 或页面名一致；锚点只取 `field`、`input`、`action`、`page`。
 - `### 类别` 只取 `口径`、`权限`、`流转`、`校验`、`结果`，按此顺序排列，无内容不写。
 - 每条 `- ` 必须可转成测试断言，写明确数值、阈值、状态、枚举或条件—结果对。

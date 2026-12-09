@@ -46,7 +46,7 @@ Design 的分析责任以 [Design 分析协议](design-analysis-protocol.md) 为
 
 供 `spm-design-review` 在 Design 已生成后按需使用。
 
-Review 者基于当前项目输入基准和人读 Design 取证，结合五个维度检查事实完整性与一致性，将问题映射为 P0/P1/P2 并给出三档审查结论（通过 / 有问题需修改 / 阻塞）。取消独立 Review 强制输出 L0–L3 评分的要求，避免两套等级体系增加负担或互相冲突。Review 不修改 Design、不自动 Fix、不自动确认、不自动推进阶段，也不替用户决定待确认事项。
+Review 者基于当前项目输入基准和人读 Design 取证，结合五个维度检查事实完整性与一致性，将问题映射为 P0/P1/P2 缺陷表并输出覆盖摘要，字段定义见 [Review 执行协议](../contracts/review-protocol.md) 的 `review-grading`。取消独立 Review 强制输出 L0–L3 评分的要求，避免两套等级体系增加负担或互相冲突。Review 不修改 Design、不自动 Fix、不自动确认、不自动推进阶段，也不替用户决定待确认事项。
 
 <!-- context:design-verification-self-review:end -->
 ## 3. 共同证据原则
@@ -61,7 +61,7 @@ Review 者基于当前项目输入基准和人读 Design 取证，结合五个�
 
 ## 4. 五个核心维度及分级
 
-五个核心维度作为生成自审与独立 Review 的观察角度与检查依据。取消独立 Review 强制输出 L0–L3 评分，各等级描述保留作为成熟度定性参考，正式审查以 P0/P1/P2 问题与三档结论为准。
+五个核心维度作为生成自审与独立 Review 的观察角度与检查依据。取消独立 Review 强制输出 L0–L3 评分，各等级描述保留作为成熟度定性参考，正式审查以 P0/P1/P2 问题和覆盖摘要为准，字段定义见 [Review 执行协议](../contracts/review-protocol.md) 的 `review-grading`。
 
 - **L3 完整可交付**：适用事实、边界、异常和验收完整；页面、区块、字段、操作与业务规则一致；没有已知 P1 缺口；产品经理可直接理解和确认；下游无需自行决定高影响产品语义。
 - **L2 基本可交付**：主路径和主要产品结构完整，少量非关键表达或 P2 细节待补，不影响产品判断和下游承接。
@@ -143,7 +143,7 @@ Review 者基于当前项目输入基准和人读 Design 取证，结合五个�
 
 ### 6.2 独立 Review 判定
 
-- 实质问题映射为 P0/P1/P2，并按公共 Review 契约判定三档结论（通过 / 有问题需修改 / 阻塞）；
+- 实质问题映射为 P0/P1/P2，并按 [Review 执行协议](../contracts/review-protocol.md) 输出缺陷表与覆盖摘要；
 - 不强制输出 L0–L3 等级评分，避免形成第二套并行的评分负担；
 - 事实完整且格式适配复杂度的设计不判错，合理不适用的章节不判错；
 - Review 通过不等于 Design 确认，也不证明 PRD 或 Prototype 已完成。
@@ -156,6 +156,6 @@ Review 者基于当前项目输入基准和人读 Design 取证，结合五个�
 - P0/P1/P2 问题分布及位置依据；
 - 未能判断的事实和需要用户决定的问题，包括测试级歧义探测命中的触发时机、舍入尾差、人工覆盖或并发批次问题；
 - 产品经理可读性，以及 PRD 和 Prototype 的承接完整性（如指定）；
-- 审查结论、`needs_upstream_sync` 和受影响对象。
+- 缺陷表与覆盖摘要；上游同步字段按 [Review 执行协议](../contracts/review-protocol.md) 的 `review-grading` 输出。
 
 不得把内部分析过程写入最终 Design。

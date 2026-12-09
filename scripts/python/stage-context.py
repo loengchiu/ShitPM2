@@ -103,20 +103,25 @@ MINIMAL_READ_SET = {
         "references/prototype-writing.md",
         "references/prototype-page-types.md",
     ],
-    "fix": [],
-    "design-review": [
+    "fix": [
+        "contracts/context-loading.manifest.json",
+        "scripts/python/context-pack.py",
+        "output/align/align.md",
         "output/design/设计地图.md",
         "output/design/设计集清单.json",
-        "contracts/review-checklist.md",
-        "contracts/design-review-checklist.md",
-        "references/design-quality-rubric.md",
+    ],
+    "design-review": [
+        "contracts/context-loading.manifest.json",
+        "scripts/python/context-pack.py",
+        "output/design/设计地图.md",
+        "output/design/设计集清单.json",
     ],
     "prd-review": [
+        "contracts/context-loading.manifest.json",
+        "scripts/python/context-pack.py",
         "output/design/设计地图.md",
         "output/design/设计集清单.json",
         "output/prd/prd.md",
-        "contracts/review-checklist.md",
-        "contracts/prd-review-checklist.md",
     ],
     "prototype-review": [
         "contracts/context-loading.manifest.json",
@@ -125,7 +130,6 @@ MINIMAL_READ_SET = {
         "output/design/设计集清单.json",
         "output/prototype/index.html",
         "references/guidelines/Guidelines.md",
-        "contracts/review-checklist.md",
         "contracts/prototype-review-checklist.md",
     ],
 }

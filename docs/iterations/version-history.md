@@ -11,6 +11,7 @@
 | 2.2.0 | 迭代 | 2026-12-08 | [plan-2.2.0.md](./2.2.0/plan-2.2.0.md) | [iteration-note-2.2.0.md](./2.2.0/iteration-note-2.2.0.md) | [execution-report.md](./2.2.0/execution-report.md) | 已完成 | Figma 三层视觉指南 + 生成前 DESIGN.md 驱动 + 三场景原生轻原型重构；15 项确定性测试全绿，未跑全量 LLM 实测 |
 | 2.2.1 | 修复 | 2026-12-08 | 无（修复不写计划） | [iteration-note-2.2.1.md](./2.2.1/iteration-note-2.2.1.md) | 无（修复可省） | 已完成 | 修复点击标注后整页标注消失；6 条点击路径防回归通过 |
 | 2.3.0 | 迭代 | 2026-12-08 | [plan-2.3.0.md](./2.3.0/plan-2.3.0.md) | [iteration-note-2.3.0.md](./2.3.0/iteration-note-2.3.0.md) | [execution-report.md](./2.3.0/execution-report.md) | 已完成 | 补齐 3 类状态机结构检查、`flow_action_invalid` 与权限字段按需短规则；15 项确定性测试全绿，产物层限静态夹具，未跑全量 LLM 实测 |
+| 2.4.0 | 迭代 | 2026-12-09 | [plan-2.4.0.md](./2.4.0/plan-2.4.0.md) | [iteration-note-2.4.0.md](./2.4.0/iteration-note-2.4.0.md) | [execution-report.md](./2.4.0/execution-report.md) | 已完成 | 重型 Skill 分段加载瘦身；新增 review/fix 按需装载、PRD 样板按需、3 个确定性脚本增强；17 项确定性测试全绿，产物层限自动化夹具，未跑全量 LLM 实测 |
 
 ## 版本号规则
 
@@ -24,4 +25,5 @@
 
 | 版本号 | 候选内容 | 触发条件 |
 |---|---|---|
-| 2.3.1 | 后续修复 | `2.3.0` 验收完成后仍有本版本范围内的缺陷需要修复 |
+| 2.4.1 | 后续修复 | `2.4.0` 验收完成后仍有本版本范围内的缺陷需要修复 |
+| 2.5.0 | 继续压缩 `design-writing-structure` 与 `design-module-template`；若出现真实 V2 退役 Skill，再补退役名单与安装器处理 | `2.4.0` 验收完成后，出现真实写作日志、模板清理需求或退役 Skill |

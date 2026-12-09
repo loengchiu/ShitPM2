@@ -32,6 +32,14 @@ python scripts/python/shitpm-host.py verify --host <host>
 python scripts/python/shitpm-host.py remove --host <host>
 ```
 
+临时宿主或隔离验证时传入 `--host-dir <目录>`，只读写该目录，不触碰真实用户目录：
+
+```powershell
+python scripts/python/shitpm-host.py install --host agents --host-dir D:\tmp\shitpm-host
+python scripts/python/shitpm-host.py verify --host agents --host-dir D:\tmp\shitpm-host
+python scripts/python/shitpm-host.py remove --host agents --host-dir D:\tmp\shitpm-host
+```
+
 关于 junction 安装的性质：
 
 - junction 指向当前仓库工作树，仓库内容变化实时反映到宿主侧，无需重新安装
@@ -73,11 +81,13 @@ python scripts/python/stage-context.py --project-root .
 | `design_change` | Design 修改状态（活动事务），含 `active`、`mode`、`phase` |
 | `downstream_impact` | 下游受影响模块（PRD / Prototype 依据中的 affected / incomplete 目标） |
 | `bundle_resources` | bundle root 及 templates/references/contracts/schemas 路径与存在性 |
+| `minimal_read_set` | 当前阶段的参考读取集；Review 和 Fix 只列 manifest、context-pack 和项目产物，不再列规则全文 |
 | `status_source` | `loaded` / `missing` / `corrupted`，表示 `status.json` 读取情况 |
 
 说明：
 
 - 无 `status.json` 时仍应能基于 canonical 文件和有效产物输出可用动作；
+- `review` 和 `fix` 是上下文装载阶段，不是新的用户工作流阶段；
 - 存在活动 Design 事务时，PRD、Prototype、Review 和 fix 不读取正在变化的 Design 集合，先执行 `design-set.py recover`；
 - 运行状态、动作卡、缓存和内部分析不得写入 Design 正文。
 
@@ -179,6 +189,13 @@ Align 不承担最终方案决策，但不能只做摘要；Design 至少读取 
 
 生成前分析协议见 `$BUNDLE/references/design-analysis-protocol.md`；质量分级见 `$BUNDLE/references/design-quality-rubric.md`。质量标准主要检查需求理解、业务建模、产品承接、跨层一致性和问题发现，不授权补写产品事实。
 
+分析和写作按 manifest 装载，不整文件直读：
+
+```powershell
+python scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage design --mode <simple|full> --pass analysis
+python scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage design --mode <simple|full> --pass writing [--card <flow|state|page-module|fields|permissions|cross-system|data|exception-cost|writing-economy|writing-errors> ...]
+```
+
 首次生成责任：
 
 - 明确产品目标、范围、非目标和外部边界；
@@ -209,6 +226,12 @@ PRD、Prototype 通过 `.workflow/provenance/` 记录各业务模块实际读取
 ### 5.4 PRD 生成：spm-prd
 
 权威输入：目标业务模块的 Design 事实闭包（系统级基线、跨模块契约、模块设计）。`align.md` 和已有 Prototype 仅作辅助参考。
+
+按模块装载事实闭包和写作上下文，首模块加 `--example page`，后续模块不加：
+
+```powershell
+python scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage prd --pass module --module <模块名> [--example page] [--card <scenes|data>]
+```
 
 产物：
 
@@ -259,6 +282,16 @@ Prototype Mark 收集的高影响反馈区分为**表现问题**（可直接改 
 
 三个 Review（`spm-design-review`、`spm-prd-review`、`spm-prototype-review`）按需独立调用，不构成门禁。
 
+三份 Review 默认都先按 `review` 阶段装载薄核心包；Design / PRD 不再整读旧规则清单，Prototype 的专项视觉与原型规范仍按文件读取：
+
+```powershell
+python scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage review --pass design
+python scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage review --pass prd
+python scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage review --pass prototype
+```
+
+Design / PRD 专项深查一次只加一张卡（`--card design-items|design-cross-cutting` 或 `--card prd-readers|prd-content`）；用户明确要求完整规则包时改用 `--pass design-authorities` 或 `--pass prd-authorities`。Prototype Review 的 `--pass prototype` 只装载 `review-protocol-core` + `review-protocol-fusion`，其专项视觉与原型规范（`review-checklist.md`、`prototype-review-checklist.md`、`prototype-writing`、`page-types`、`mark-injection`）仍按文件读取。
+
 - 简单项目可以不调用 Review；
 - Design Review 默认只审查目标文件闭包，完整 Review 由用户明确触发；
 - PRD / Prototype Review 读取被审模块记录的 Design 依据；
@@ -270,6 +303,14 @@ Prototype Mark 收集的高影响反馈区分为**表现问题**（可直接改 
 ### 6.2 Fix
 
 `spm-fix` 用于在用户确认事实或产品决策发生变化后传播影响。
+
+默认只读 `fix-core` 薄包：
+
+```powershell
+python scripts/python/context-pack.py --bundle-root $BUNDLE --project-root . --stage fix --pass core
+```
+
+仅当 Design 语义变化或无法判断归属/模型信号时才追加 `--card propagation` 读取完整传播细则。
 
 - 高影响变化先回写 Design（按事务），再连续同步所有实际存在且受影响的 PRD / Prototype 模块，无确认停顿；规则语义变化同时同步 `output/verification/` 中受影响的验证包，受影响条目标记 `stale` 并说明是规则变了还是预期来源变了；
 - 仅表现层变化可以只修改 Prototype；
@@ -317,9 +358,10 @@ Prototype Mark 收集的高影响反馈区分为**表现问题**（可直接改 
 | `prd-consistency-check.py` | PRD 与 Design 确定性对比，先评估 `模块公共规则`（含 `角色权限` 表）、页面进入条件三键（`菜单路径`/`适用角色`/`可见数据范围`）和验收场景数据行，缺锚点输出 `blocked` + `deterministic_conflict` + 退出码 1；字段表头不设固定列数，正文段落里的字段口径按 Design 字段名白名单匹配计入已交代；再输出 `deterministic_conflict` / `possible_omission` / `needs_semantic_judgment` 三分类；主路径只消费 verified `design-index`，零静默回退；`--legacy` 仅在显式传参时调用旧版 Design 诊断，但仍执行 PRD 结构评估；`--allow-no-prd` 支持 Prototype-only 项目；`--module` 按模块运行 |
 | `prd-style-lint.py` | PRD 确定性硬检查（重复编号、跨节死链、机读 ID、AI 痕迹、空占位、模块编号层级、标题跳级、术语定义章节缺失）；不做散文启发式裁判 |
 | `prototype-consistency-check.py` | Prototype 与 Design 确定性对比（校验 `routes.js` 与 `workflow.js` 是否落在 Design 授权集合内） |
+| `prototype-mark-check.py` | 校验 `output/prototype/mark/notes.md` 的编号、类别、页面和 DOM 锚点；只输出 JSON 诊断，无 `--fix` |
 | `prototype-inspect.mjs` | Prototype 浏览器巡检采样（自动启停本地只读服务，遍历路由/角色/四态/安全弹层，采集 `devcheck.js`、布局几何瑕疵与关键页截图） |
 | `stage-prep.py` | 旧版兼容：仅用于 `--legacy` 显式传参时的旧版兼容诊断薄适配器，ShitPM 主流程零依赖零静默调用 |
-| `shitpm-host.py install/verify/remove` | 安装、验证、卸载宿主映射 |
+| `shitpm-host.py install/verify/remove` | 安装、验证、卸载宿主映射；`--host-dir <临时宿主目录>` 只读写该目录，用于隔离验证 |
 
 典型用法：
 
@@ -328,6 +370,8 @@ python scripts/python/stage-context.py --project-root .
 python scripts/python/design-set.py check --project-root .
 python scripts/python/design-set.py closure --project-root . --targets MOD-001
 python scripts/python/design-set.py record-inputs --project-root . --artifact prd --target-id prd:订单 --target-name 订单 --output-path output/prd/prd.md --output-locator '## 4.6 订单' --inputs SYS-001,CON-001,MOD-001
+python scripts/python/context-pack.py --bundle-root . --project-root . --stage review --pass design
+python scripts/python/context-pack.py --bundle-root . --project-root . --stage fix --pass core
 python scripts/python/prd-consistency-check.py --project-root . --module 订单
 python scripts/python/prd-consistency-check.py --project-root . --allow-no-prd
 python scripts/python/prototype-consistency-check.py --project-root .

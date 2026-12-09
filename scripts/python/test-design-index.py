@@ -899,6 +899,118 @@ class DesignIndexTests(unittest.TestCase):
         manifest["set_sha256"] = hashlib.sha256("".join(parts).encode("utf-8")).hexdigest()
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    def test_two_module_fixture_parses_compact_fields_and_checks_contract(self):
+        warehouse = """# 仓储入库 模块设计
+
+### 页面：入库管理
+目的：查看入库单
+角色：仓管员
+进入条件：已登录
+数据范围：本仓库
+主要状态：无
+
+#### 区块：入库信息
+目的：展示入库字段
+
+##### 字段表
+| 字段名称 | 业务含义 | 字段来源 | 展示条件 | 输入与编辑规则 | 取值与默认规则 | 交互方式 | 校验与反馈 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 入库单号 | 入库唯一编号 | 仓储服务 | 始终展示 | 只读 | 默认空 | 文本展示 | 无 |
+| 请假天数 | 与请假审批共享的演示字段 | 仓储服务 | 始终展示 | 只读 | 默认空 | 文本展示 | 无 |
+
+##### 操作：查询
+适用角色：仓管员
+可用条件：输入合法
+确认：无需确认
+成功结果：刷新列表
+状态变化：无
+失败恢复：保留条件
+去向：仍停留在当前页面
+"""
+        leave = """# 请假审批 模块设计
+
+### 页面：请假申请
+目的：提交请假申请
+角色：员工
+进入条件：已登录
+数据范围：本人
+主要状态：无
+
+#### 区块：申请信息
+目的：展示申请字段
+
+##### 字段清单
+- 入库单号：与仓储入库共享的演示字段
+- 请假天数：本次请假天数
+
+##### 操作：提交
+适用角色：员工
+可用条件：字段填写完整
+确认：无需确认
+成功结果：生成申请单
+状态变化：无
+失败恢复：保留输入
+去向：仍停留在当前页面
+"""
+        contract = """# 仓储与请假 跨模块契约
+
+| 跨模块约定名称 | 上游模块 | 上游触发动作 | 下游模块 | 下游状态变化 | 传递字段清单 | 失败与人工保底处理 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 字段交接 | 仓储入库 | 查询 | 请假审批 | 无 | 入库单号、请假天数 | 人工补录 |
+"""
+        with tempfile.TemporaryDirectory(prefix="spm-design-index-") as temp:
+            root = Path(temp)
+            design_dir = root / "output" / "design"
+            warehouse_path = design_dir / "模块设计" / "仓储入库" / "入库管理.md"
+            leave_path = design_dir / "模块设计" / "请假审批" / "请假申请.md"
+            contract_path = design_dir / "跨模块契约" / "仓储与请假.md"
+            for path, text in ((warehouse_path, warehouse), (leave_path, leave), (contract_path, contract)):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            manifest = {
+                "schema_version": "shitpm-design-set/v1",
+                "set_sha256": "",
+                "files": [
+                    {"id": "MOD-001", "path": "模块设计/仓储入库/入库管理.md", "type": "module", "module": "仓储入库", "business_chains": [], "depends_on": [], "sha256": hashlib.sha256(warehouse_path.read_bytes()).hexdigest()},
+                    {"id": "MOD-002", "path": "模块设计/请假审批/请假申请.md", "type": "module", "module": "请假审批", "business_chains": [], "depends_on": [], "sha256": hashlib.sha256(leave_path.read_bytes()).hexdigest()},
+                    {"id": "CON-001", "path": "跨模块契约/仓储与请假.md", "type": "contract", "module": None, "business_chains": [], "depends_on": [], "sha256": hashlib.sha256(contract_path.read_bytes()).hexdigest()},
+                ],
+                "decisions": [],
+            }
+            parts = [f["id"] + f["path"] + f["sha256"] for f in sorted(manifest["files"], key=lambda x: x["id"])]
+            manifest["set_sha256"] = hashlib.sha256("".join(parts).encode("utf-8")).hexdigest()
+            (design_dir / "设计集清单.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            compiled = self.mod.compile_index(root)
+            self.assertEqual(compiled["errors"], [], compiled["errors"])
+            self.assertEqual(set(compiled["file_sha256"]), {"MOD-001", "MOD-002", "CON-001"})
+            self.assertEqual({item["name"] for item in compiled["fields"]}, {"入库单号", "请假天数"})
+
+            code, output = self.run_cli_for_root(root, "compile")
+            self.assertEqual(code, 0, output)
+            code, output = self.run_cli_for_root(root, "check")
+            self.assertEqual(code, 0, output)
+
+            broken = contract.replace("入库单号、请假天数", "入库单号、请假天数、不存在字段")
+            contract_path.write_text(broken, encoding="utf-8")
+            manifest["files"][2]["sha256"] = hashlib.sha256(contract_path.read_bytes()).hexdigest()
+            parts = [f["id"] + f["path"] + f["sha256"] for f in sorted(manifest["files"], key=lambda x: x["id"])]
+            manifest["set_sha256"] = hashlib.sha256("".join(parts).encode("utf-8")).hexdigest()
+            (design_dir / "设计集清单.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+            code, output = self.run_cli_for_root(root, "compile")
+            self.assertEqual(code, 1, output)
+            missing = [item for item in output["errors"] if item.get("code") == "contract_field_missing"]
+            self.assertTrue(missing and missing[0].get("field") == "不存在字段", output["errors"])
+
+    def run_cli_for_root(self, root: Path, command: str):
+        completed = subprocess.run(
+            [sys.executable, str(SCRIPT), command, "--project-root", str(root)],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        return completed.returncode, json.loads(completed.stdout)
+
 
 MULTILEVEL_PAGE_DESIGN = """# 设计基线
 

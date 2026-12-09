@@ -128,6 +128,7 @@ def test_retained_tools_still_exist() -> None:
         "prd-consistency-check.py",
         "prototype-consistency-check.py",
         "prototype-mark-notes.py",
+        "prototype-mark-check.py",
         "context-pack.py",
         "source-index.py",
         "context-runtime-check.py",
